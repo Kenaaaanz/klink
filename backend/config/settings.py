@@ -112,6 +112,7 @@ TIME_ZONE = "Africa/Nairobi"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CORS_ALLOWED_ORIGINS = os.getenv(
     "CORS_ALLOWED_ORIGINS",
@@ -133,9 +134,9 @@ REST_FRAMEWORK = {
 }
 
 EXPO_PUBLIC_API_URL = os.getenv("EXPO_PUBLIC_API_URL", "http://192.168.10.4:8000/api")
-CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME", default="dvbkivk7g")
-CLOUDINARY_API_KEY = os.getenv("CLOUDINARY_API_KEY", default="449263783671946")
-CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET", default="NFpqr4BuWen7knTUZ4pkw5sSRTQ")
+CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME", "")
+CLOUDINARY_API_KEY = os.getenv("CLOUDINARY_API_KEY", "")
+CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET", "")
 
 EMAIL_HOST = os.getenv("EMAIL_HOST", "")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
