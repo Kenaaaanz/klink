@@ -2,7 +2,8 @@ import { StatusBar } from 'expo-status-bar';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
 import { File as ExpoFile, UploadType } from 'expo-file-system';
-import React, { useCallback, useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -305,15 +306,196 @@ const visibilityOptions: { key: UserInfo['visibility']; label: string }[] = [
   { key: 'everyone', label: 'Everyone' },
 ];
 
+type ThemeMode = 'dark' | 'light';
+type ThemeColors = {
+  background: string;
+  surface: string;
+  surfaceLight: string;
+  border: string;
+  text: string;
+  muted: string;
+  lilac: string;
+  coral: string;
+  green: string;
+  input: string;
+  tabSurface: string;
+  tabBorder: string;
+  accentSurface: string;
+  accentBorder: string;
+  accentText: string;
+  pillText: string;
+  noticeSurface: string;
+  noticeBorder: string;
+  noticeText: string;
+  heroSurface: string;
+  heroBorder: string;
+  locationSurface: string;
+  iconSurface: string;
+  onAccent: string;
+  tabActive: string;
+  liveSurface: string;
+  subtleSurface: string;
+  alertSurface: string;
+  alertBorder: string;
+  safetySurface: string;
+  safetyBorder: string;
+  safetyAccent: string;
+  safetyMuted: string;
+  safetyCopy: string;
+  negativeSurface: string;
+  negativeBorder: string;
+  negativeText: string;
+  memberAvatarSurface: string;
+  footer: string;
+  trustSurface: string;
+  trustBorder: string;
+  discoveryAvatar: string;
+};
+const themePalettes: Record<ThemeMode, ThemeColors> = {
+  dark: {
+    background: '#100E17',
+    surface: '#191623',
+    surfaceLight: '#211D2D',
+    border: '#302A3F',
+    text: '#F7F2FF',
+    muted: '#A8A0B7',
+    lilac: '#C4A7FF',
+    coral: '#FF8D79',
+    green: '#8EE5BC',
+    input: '#110F19',
+    tabSurface: 'rgba(35,31,47,0.96)',
+    tabBorder: 'rgba(255,255,255,0.12)',
+    accentSurface: '#41335C',
+    accentBorder: '#51446A',
+    accentText: '#F0E7FF',
+    pillText: '#C0B9CB',
+    noticeSurface: '#33273D',
+    noticeBorder: '#644D72',
+    noticeText: '#E8D5FF',
+    heroSurface: '#272039',
+    heroBorder: '#403258',
+    locationSurface: '#191623',
+    iconSurface: '#302843',
+    onAccent: '#1C1428',
+    tabActive: 'rgba(196,167,255,0.16)',
+    liveSurface: '#263F36',
+    subtleSurface: '#242A26',
+    alertSurface: '#332327',
+    alertBorder: '#59363C',
+    safetySurface: '#302025',
+    safetyBorder: '#60353C',
+    safetyAccent: '#FFA99B',
+    safetyMuted: '#F1DADD',
+    safetyCopy: '#CFB8B8',
+    negativeSurface: '#3B292E',
+    negativeBorder: '#68434D',
+    negativeText: '#B74646',
+    memberAvatarSurface: '#41335C',
+    footer: '#827A8D',
+    trustSurface: '#24352C',
+    trustBorder: '#456650',
+    discoveryAvatar: '#D5B6FF',
+  },
+  light: {
+    background: '#F7F4FC',
+    surface: '#FFFFFF',
+    surfaceLight: '#F0EAF8',
+    border: '#DDD4E9',
+    text: '#241C30',
+    muted: '#6E647B',
+    lilac: '#7042B8',
+    coral: '#B74631',
+    green: '#26734D',
+    input: '#FFFFFF',
+    tabSurface: 'rgba(255,255,255,0.97)',
+    tabBorder: 'rgba(36,28,48,0.12)',
+    accentSurface: '#E8DDF8',
+    accentBorder: '#C3ACE3',
+    accentText: '#392252',
+    pillText: '#5D536A',
+    noticeSurface: '#F1E8FA',
+    noticeBorder: '#D5C2E8',
+    noticeText: '#49335F',
+    heroSurface: '#EFE8F7',
+    heroBorder: '#D9CBEA',
+    locationSurface: '#F5F0FA',
+    iconSurface: '#E8DDF8',
+    onAccent: '#FFFFFF',
+    tabActive: 'rgba(112,66,184,0.12)',
+    liveSurface: '#E1F2E8',
+    subtleSurface: '#F0F5F0',
+    alertSurface: '#F9ECEE',
+    alertBorder: '#E9C9CF',
+    safetySurface: '#FCEDEF',
+    safetyBorder: '#E8C4CB',
+    safetyAccent: '#9E392E',
+    safetyMuted: '#6A3A43',
+    safetyCopy: '#71545A',
+    negativeSurface: '#F8E8E8',
+    negativeBorder: '#E8C5C5',
+    negativeText: '#9B3535',
+    memberAvatarSurface: '#E8DDF8',
+    footer: '#766D80',
+    trustSurface: '#E5F4EB',
+    trustBorder: '#B5D9C1',
+    discoveryAvatar: '#7042B8',
+  },
+};
+
+type ThemeContextValue = {
+  mode: ThemeMode;
+  setMode: (mode: ThemeMode) => void;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+};
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+function useTheme() {
+  const context = useContext(ThemeContext);
+  if (!context) throw new Error('useTheme must be used within ThemeProvider.');
+  return context;
+}
+
+function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [mode, setMode] = useState<ThemeMode>('dark');
+  const didLoadMode = useRef(false);
+  useEffect(() => {
+    AsyncStorage.getItem('klink-theme').then((storedMode) => {
+      if (!didLoadMode.current && (storedMode === 'dark' || storedMode === 'light')) setMode(storedMode);
+      didLoadMode.current = true;
+    }).catch((error: unknown) => {
+      didLoadMode.current = true;
+      Alert.alert('Theme preference unavailable', message(error));
+    });
+  }, []);
+  const saveMode = useCallback((nextMode: ThemeMode) => {
+    didLoadMode.current = true;
+    setMode(nextMode);
+    AsyncStorage.setItem('klink-theme', nextMode).catch((error: unknown) => {
+      Alert.alert('Could not save theme preference', message(error));
+    });
+  }, []);
+  const colors = themePalettes[mode];
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const value = useMemo(() => ({ mode, setMode: saveMode, colors, styles }), [mode, saveMode, colors, styles]);
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AppContent />
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
 function AppContent() {
+  const { mode, setMode, colors, styles } = useTheme();
+  const brandLogo = mode === 'dark'
+    ? require('./assets/klink-logo-on-dark.png')
+    : require('./assets/klink-logo.png');
   const insets = useSafeAreaInsets();
   const [token, setToken] = useState('');
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -1240,7 +1422,7 @@ function AppContent() {
   if ((!dashboard && !establishmentDashboard) || !token) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <StatusBar style="light" />
+        <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
         <KeyboardAvoidingView style={styles.authWrap} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
           <ScrollView
             contentContainerStyle={styles.authContent}
@@ -1248,9 +1430,33 @@ function AppContent() {
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           >
-            <Text style={styles.eyebrow}>GOOD NIGHTS, SAFER TOGETHER</Text>
-            <Text style={styles.brand}>Klink!</Text>
+            <View style={styles.brandLockup}>
+              <Image source={brandLogo} style={styles.brandMark} accessibilityLabel="K exclamation mark logo" />
+              <View>
+                <Text style={styles.eyebrow}>GOOD NIGHTS, SAFER TOGETHER</Text>
+                <Text style={styles.brand}>Klink!</Text>
+              </View>
+            </View>
             <Text style={styles.authIntro}>Click link, Click Klink!</Text>
+            <View style={styles.themeRow}>
+              <Text style={styles.settingTitle}>Appearance</Text>
+              <View style={styles.themeOptions}>
+                {(['light', 'dark'] as const).map((theme) => (
+                  <Pressable
+                    key={theme}
+                    style={[styles.themeOption, mode === theme && styles.themeOptionActive]}
+                    onPress={() => setMode(theme)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${theme === 'light' ? 'Light' : 'Dark'} appearance`}
+                    accessibilityState={{ selected: mode === theme }}
+                  >
+                    <Text style={[styles.themeOptionText, mode === theme && styles.themeOptionTextActive]}>
+                      {theme === 'light' ? '☼ Light' : '☾ Dark'}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
             <View style={styles.sloganRow}>
               <Text style={styles.slogan}>Tudunde Wapi??</Text>
               <Text style={styles.slogan}>Tokea!!!</Text>
@@ -1423,7 +1629,7 @@ function AppContent() {
   if (isEstablishment && establishmentDashboard) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <StatusBar style="light" />
+        <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
         <KeyboardAvoidingView style={styles.appLayout} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
           style={styles.screen}
@@ -1433,13 +1639,16 @@ function AppContent() {
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         >
           <View style={styles.header}>
-            <View>
-              <Text style={styles.eyebrow}>
-                {['artist', 'event', 'concert'].includes(establishmentDashboard.establishment_type)
-                  ? 'ARTIST / ORGANIZER DASHBOARD'
-                  : 'VENUE DASHBOARD'}
-              </Text>
-              <Text style={styles.brand}>{establishmentDashboard.business_name}</Text>
+            <View style={styles.headerBrandRow}>
+              <Image source={brandLogo} style={styles.headerBrandMark} accessibilityLabel="K exclamation mark logo" />
+              <View>
+                <Text style={styles.eyebrow}>
+                  {['artist', 'event', 'concert'].includes(establishmentDashboard.establishment_type)
+                    ? 'ARTIST / ORGANIZER DASHBOARD'
+                    : 'VENUE DASHBOARD'}
+                </Text>
+                <Text style={styles.brand}>{establishmentDashboard.business_name}</Text>
+              </View>
             </View>
             <Pressable style={styles.profile} onPress={logout}>
               <Text style={styles.profileText}>OUT</Text>
@@ -1584,6 +1793,7 @@ function AppContent() {
               <LeafletMap
                 heat={[]}
                 venues={[]}
+                theme={mode}
                 selectable
                 selectedLocation={venueLocation}
                 onLocationSelected={(location) => {
@@ -1638,6 +1848,7 @@ function AppContent() {
               <LeafletMap
                 heat={[]}
                 venues={[]}
+                theme={mode}
                 selectable
                 selectedLocation={eventLocation}
                 onLocationSelected={setEventLocation}
@@ -1812,7 +2023,7 @@ function AppContent() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="light" />
+      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       <KeyboardAvoidingView style={styles.appLayout} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
         style={styles.screen}
@@ -1833,9 +2044,12 @@ function AppContent() {
                 <Text style={styles.androidMenuIcon}>☰</Text>
               </Pressable>
             )}
-            <View>
-              <Text style={styles.eyebrow}>TU DUNDE WAPI?? · TOKEA!!!</Text>
-              <Text style={styles.brand}>Klink!</Text>
+            <View style={styles.brandLockup}>
+              <Image source={brandLogo} style={styles.headerBrandMark} accessibilityLabel="K exclamation mark logo" />
+              <View>
+                <Text style={styles.eyebrow}>TU DUNDE WAPI?? · TOKEA!!!</Text>
+                <Text style={styles.brand}>Klink!</Text>
+              </View>
             </View>
           </View>
           <View style={styles.headerActions}>
@@ -1898,6 +2112,7 @@ function AppContent() {
             <View style={styles.searchMap}>
               <LeafletMap
                 heat={heatmap.heat}
+                theme={mode}
                 venues={[...heatmap.venues, ...heatmap.map_events]
                   .filter((venue) => matchesVenueSearch(venue, tonightSearch))
                   .map((venue) => ({
@@ -2088,7 +2303,7 @@ function AppContent() {
                 <Switch
                   value={dashboard.user.open_to_meet}
                   onValueChange={(value) => updateDiscoverySettings({ open_to_meet: value })}
-                  trackColor={{ false: '#3A3450', true: colors.lilac }}
+                  trackColor={{ false: colors.border, true: colors.lilac }}
                   thumbColor="#FFFFFF"
                 />
               </View>
@@ -2231,7 +2446,7 @@ function AppContent() {
                     {memberProfile.location.drink ? ` · ${memberProfile.location.drink}` : ''}
                   </Text>
                   {memberMapVenues.length > 0
-                    ? <LeafletMap heat={[]} venues={memberMapVenues} />
+                    ? <LeafletMap heat={[]} venues={memberMapVenues} theme={mode} />
                     : <Text style={styles.helper}>Their shared pin does not include coordinates visible to you.</Text>}
                 </>
               ) : (
@@ -2382,6 +2597,7 @@ function AppContent() {
             <Text style={styles.helper}>Areas appear only after at least 3 active location pins share a map cell.</Text>
             <LeafletMap
               heat={heatmap.heat}
+              theme={mode}
               venues={mapVenues.map((venue) => ({
                 ...venue,
                 is_favorited: venue.listing_type === 'event'
@@ -2603,6 +2819,28 @@ function AppContent() {
           <>
             <SectionTitle title="Your profile" subtitle="Personal details and what you enjoy" />
             <View style={styles.settingsCard}>
+              <View style={styles.settingRow}>
+                <View style={styles.settingCopy}>
+                  <Text style={styles.settingTitle}>Appearance</Text>
+                  <Text style={styles.settingHint}>Choose the look that feels right.</Text>
+                </View>
+                <View style={styles.themeOptions}>
+                  {(['light', 'dark'] as const).map((theme) => (
+                    <Pressable
+                      key={theme}
+                      style={[styles.themeOption, mode === theme && styles.themeOptionActive]}
+                      onPress={() => setMode(theme)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${theme === 'light' ? 'Light' : 'Dark'} appearance`}
+                      accessibilityState={{ selected: mode === theme }}
+                    >
+                      <Text style={[styles.themeOptionText, mode === theme && styles.themeOptionTextActive]}>
+                        {theme === 'light' ? 'Light' : 'Dark'}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
               {profilePhotoUrl ? <Image source={{ uri: profilePhotoUrl }} style={styles.profilePhoto} /> : null}
               <PrimaryButton title="Upload profile photo" onPress={() => chooseImage('profile')} disabled={busy} />
               <Text style={styles.inputLabel}>First name</Text>
@@ -2710,7 +2948,7 @@ function AppContent() {
                   <Text style={styles.settingTitle}>Share my location</Text>
                   <Text style={styles.settingHint}>Turning this off immediately removes your pin.</Text>
                 </View>
-                <Switch value={dashboard.user.share_location} onValueChange={(value) => updateSettings({ share_location: value })} trackColor={{ false: '#3A3450', true: colors.lilac }} thumbColor="#FFFFFF" />
+                <Switch value={dashboard.user.share_location} onValueChange={(value) => updateSettings({ share_location: value })} trackColor={{ false: colors.border, true: colors.lilac }} thumbColor="#FFFFFF" />
               </View>
               <Text style={styles.settingTitle}>Who can see your pin?</Text>
               <View style={styles.chipWrap}>
@@ -2747,7 +2985,7 @@ function AppContent() {
             ))}
           </>
         )}
-        <Text style={styles.footer}>21+ only · Please drink responsibly. If someone is in immediate danger, contact your local emergency services.</Text>
+        <Text style={styles.footer}>18+ only · Please drink responsibly. If someone is in immediate danger, contact your local emergency services.</Text>
       </ScrollView>
       {Platform.OS === 'ios' && (
         <ScrollView
@@ -2867,6 +3105,7 @@ function AppContent() {
 }
 
 function SectionTitle({ title, subtitle }: { title: string; subtitle: string }) {
+  const { styles } = useTheme();
   return (
     <View style={styles.sectionTitleBlock}>
       <Text style={styles.sectionTitle}>{title}</Text>
@@ -2888,6 +3127,7 @@ function StoryAvatar({
   size: number;
   onPress: () => void;
 }) {
+  const { styles } = useTheme();
   const storyImage = stories.length ? stories[stories.length - 1].image_url : undefined;
   return (
     <Pressable
@@ -2927,6 +3167,7 @@ function StoryViewer({
   onNext: () => void;
   onClose: () => void;
 }) {
+  const { styles } = useTheme();
   const story = stories[index];
   return (
     <Modal visible={!!story} transparent animationType="fade" onRequestClose={onClose}>
@@ -2954,6 +3195,7 @@ function StoryViewer({
 }
 
 function EventMonthCalendar({ events }: { events: EventInfo[] }) {
+  const { colors, styles } = useTheme();
   const [month, setMonth] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -3019,6 +3261,7 @@ function EventMonthCalendar({ events }: { events: EventInfo[] }) {
 }
 
 function MetricCard({ title, value }: { title: string; value: number }) {
+  const { styles } = useTheme();
   return (
     <View style={styles.metricCard}>
       <Text style={styles.metricValue}>{value}</Text>
@@ -3048,6 +3291,7 @@ function EventCard({
   onCalendar?: () => void;
   onSocialLink?: (url: string) => void;
 }) {
+  const { styles } = useTheme();
   return (
     <View style={styles.eventCard}>
       <Image source={{ uri: event.poster_url }} style={styles.eventPoster} />
@@ -3101,6 +3345,7 @@ function FavoriteResultCard({
   onTickets?: () => void;
   onSocialLink: (url: string) => void;
 }) {
+  const { styles } = useTheme();
   return (
     <View style={styles.venueCard}>
       <View style={styles.venueHeader}>
@@ -3143,6 +3388,7 @@ function FavoriteResultCard({
 }
 
 function Pill({ title, active, onPress }: { title: string; active: boolean; onPress: () => void }) {
+  const { styles } = useTheme();
   return (
     <Pressable onPress={onPress} style={[styles.pill, active && styles.pillActive]}>
       <Text style={[styles.pillText, active && styles.pillTextActive]}>{title}</Text>
@@ -3151,6 +3397,7 @@ function Pill({ title, active, onPress }: { title: string; active: boolean; onPr
 }
 
 function PrimaryButton({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) {
+  const { styles } = useTheme();
   return (
     <Pressable onPress={onPress} style={[styles.primaryButton, disabled && styles.buttonDisabled]} disabled={disabled}>
       <Text style={styles.primaryButtonText}>{title}</Text>
@@ -3167,6 +3414,7 @@ function ConsentCheckbox({
   checked: boolean;
   onPress: () => void;
 }) {
+  const { styles } = useTheme();
   return (
     <Pressable
       style={styles.consentRow}
@@ -3189,6 +3437,7 @@ function LegalDocumentModal({
   document: 'terms' | 'privacy' | null;
   onClose: () => void;
 }) {
+  const { styles } = useTheme();
   const sections = document === 'terms' ? termsSections : privacySections;
   return (
     <Modal visible={document !== null} animationType="slide" onRequestClose={onClose}>
@@ -3213,25 +3462,17 @@ function LegalDocumentModal({
   );
 }
 
-const colors = {
-  background: '#100E17',
-  surface: '#191623',
-  surfaceLight: '#211D2D',
-  border: '#302A3F',
-  text: '#F7F2FF',
-  muted: '#A8A0B7',
-  lilac: '#C4A7FF',
-  coral: '#FF8D79',
-  green: '#8EE5BC',
-};
-
-const styles = StyleSheet.create({
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background },
   appLayout: { flex: 1 },
   screen: { flex: 1, backgroundColor: colors.background },
   content: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 24 },
   authWrap: { flex: 1 },
   authContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 22, paddingVertical: 36 },
+  brandLockup: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
+  brandMark: { width: 58, height: 58 },
+  headerBrandMark: { width: 48, height: 48 },
   eyebrow: { color: colors.lilac, fontSize: 10, fontWeight: '800', letterSpacing: 1.8 },
   brand: { color: colors.text, fontSize: 34, fontWeight: '900', letterSpacing: -1.5, marginTop: 5 },
   authIntro: { color: colors.muted, fontSize: 15, marginTop: 8, marginBottom: 28 },
@@ -3242,15 +3483,21 @@ const styles = StyleSheet.create({
   authTabText: { color: colors.muted, fontWeight: '700', fontSize: 13 },
   authTabTextActive: { color: colors.text },
   inputLabel: { color: colors.text, fontSize: 12, fontWeight: '700', marginBottom: 7, marginTop: 11 },
-  input: { backgroundColor: '#110F19', color: colors.text, borderRadius: 12, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 13, paddingVertical: 12, fontSize: 14 },
+  input: { backgroundColor: colors.input, color: colors.text, borderRadius: 12, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 13, paddingVertical: 12, fontSize: 14 },
   primaryButton: { backgroundColor: colors.lilac, alignItems: 'center', justifyContent: 'center', borderRadius: 13, paddingVertical: 13, paddingHorizontal: 16, minHeight: 46, marginTop: 14 },
-  primaryButtonText: { color: '#1C1428', fontWeight: '900', fontSize: 13 },
+  primaryButtonText: { color: colors.onAccent, fontWeight: '900', fontSize: 13 },
   buttonDisabled: { opacity: 0.55 },
   sloganRow: { flexDirection: 'row', gap: 12, marginTop: 1, marginBottom: 20 },
   slogan: { color: colors.coral, fontSize: 11, fontWeight: '800' },
   helper: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 12 },
   disclaimer: { color: colors.muted, fontSize: 10, lineHeight: 16, textAlign: 'center', paddingHorizontal: 12, marginTop: 22 },
   notice: { color: colors.coral, fontSize: 12, lineHeight: 18, marginTop: 12 },
+  themeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  themeOptions: { flexDirection: 'row', gap: 6 },
+  themeOption: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  themeOptionActive: { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
+  themeOptionText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  themeOptionTextActive: { color: colors.accentText },
   spinner: { marginVertical: 10 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 19 },
   headerBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -3260,9 +3507,9 @@ const styles = StyleSheet.create({
   chatShortcut: { width: 42, height: 42, borderRadius: 15, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, position: 'relative' },
   chatShortcutIcon: { color: colors.text, fontSize: 21, fontWeight: '800' },
   chatBadge: { position: 'absolute', top: -5, right: -5, minWidth: 17, height: 17, borderRadius: 9, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderWidth: 1, borderColor: colors.background },
-  chatBadgeText: { color: '#30151C', fontSize: 9, fontWeight: '900' },
+  chatBadgeText: { color: colors.onAccent, fontSize: 9, fontWeight: '900' },
   profile: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.lilac, alignItems: 'center', justifyContent: 'center' },
-  profileText: { color: '#21192E', fontSize: 13, fontWeight: '900' },
+  profileText: { color: colors.onAccent, fontSize: 13, fontWeight: '900' },
   profileAvatarImage: { width: 42, height: 42, borderRadius: 15 },
   profilePhoto: { width: 112, height: 112, borderRadius: 20, alignSelf: 'center', marginVertical: 10 },
   venueImage: { width: '100%', height: 170, borderRadius: 13, marginBottom: 12 },
@@ -3276,10 +3523,10 @@ const styles = StyleSheet.create({
   navItemActive: { backgroundColor: colors.surfaceLight },
   navText: { color: colors.muted, fontSize: 12, fontWeight: '700' },
   navTextActive: { color: colors.text },
-  tabBar: { flexGrow: 0, maxHeight: 72, marginHorizontal: 10, marginBottom: 4, paddingTop: 6, paddingBottom: Platform.OS === 'android' ? 18 : 6, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: 'rgba(35,31,47,0.96)', shadowColor: '#000000', shadowOpacity: 0.28, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 8 },
+  tabBar: { flexGrow: 0, maxHeight: 72, marginHorizontal: 10, marginBottom: 4, paddingTop: 6, paddingBottom: Platform.OS === 'android' ? 18 : 6, borderRadius: 22, borderWidth: 1, borderColor: colors.tabBorder, backgroundColor: colors.tabSurface, shadowColor: '#000000', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 8 },
   tabBarContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', minWidth: '100%', paddingHorizontal: 3 },
   tabItem: { width: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 15, paddingVertical: 5 },
-  tabItemActive: { backgroundColor: 'rgba(196,167,255,0.16)' },
+  tabItemActive: { backgroundColor: colors.tabActive },
   tabIcon: { color: colors.muted, fontSize: 17, fontWeight: '700', lineHeight: 20 },
   tabIconActive: { color: colors.lilac },
   tabLabel: { color: colors.muted, fontSize: 8, fontWeight: '700', marginTop: 2 },
@@ -3293,18 +3540,18 @@ const styles = StyleSheet.create({
   menuItemActive: { backgroundColor: colors.surfaceLight },
   menuItemIcon: { width: 25, color: colors.muted, fontSize: 20, textAlign: 'center' },
   menuItemLabel: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '700' },
-  menuBadge: { color: '#30151C', backgroundColor: colors.coral, borderRadius: 9, overflow: 'hidden', paddingHorizontal: 7, paddingVertical: 2, fontSize: 10, fontWeight: '900' },
-  noticeBanner: { backgroundColor: '#33273D', borderWidth: 1, borderColor: '#644D72', borderRadius: 12, padding: 12, marginBottom: 14 },
-  noticeText: { color: '#E8D5FF', fontSize: 12, lineHeight: 18 },
-  heroCard: { backgroundColor: '#272039', borderRadius: 24, borderWidth: 1, borderColor: '#403258', padding: 20, marginBottom: 6 },
+  menuBadge: { color: colors.onAccent, backgroundColor: colors.coral, borderRadius: 9, overflow: 'hidden', paddingHorizontal: 7, paddingVertical: 2, fontSize: 10, fontWeight: '900' },
+  noticeBanner: { backgroundColor: colors.noticeSurface, borderWidth: 1, borderColor: colors.noticeBorder, borderRadius: 12, padding: 12, marginBottom: 14 },
+  noticeText: { color: colors.noticeText, fontSize: 12, lineHeight: 18 },
+  heroCard: { backgroundColor: colors.heroSurface, borderRadius: 24, borderWidth: 1, borderColor: colors.heroBorder, padding: 20, marginBottom: 6 },
   heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionKicker: { color: colors.lilac, fontSize: 10, letterSpacing: 1.5, fontWeight: '800' },
   heroTitle: { color: colors.text, fontSize: 22, letterSpacing: -0.5, fontWeight: '900', marginTop: 5 },
-  liveTag: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#263F36', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 7 },
+  liveTag: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.liveSurface, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 7 },
   liveDot: { width: 6, height: 6, backgroundColor: colors.green, borderRadius: 3, marginRight: 6 },
   liveText: { color: colors.green, fontWeight: '900', fontSize: 9, letterSpacing: 1 },
   heroCopy: { color: colors.muted, fontSize: 12, marginTop: 10 },
-  locationPanel: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#191623', borderRadius: 15, padding: 13, marginTop: 18 },
+  locationPanel: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.locationSurface, borderRadius: 15, padding: 13, marginTop: 18 },
   locationIcon: { color: colors.lilac, fontSize: 26, marginRight: 12 },
   locationCopy: { flex: 1 },
   locationTitle: { color: colors.text, fontSize: 12, fontWeight: '800' },
@@ -3312,16 +3559,16 @@ const styles = StyleSheet.create({
   buttonRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 3 },
   outlineButton: { borderWidth: 1, borderColor: colors.border, borderRadius: 13, paddingVertical: 13, paddingHorizontal: 15, marginTop: 14, minHeight: 46, justifyContent: 'center' },
   outlineButtonText: { color: colors.text, fontSize: 11, fontWeight: '800' },
-  outingButton: { alignItems: 'center', paddingVertical: 13, marginTop: 7, borderRadius: 13, borderWidth: 1, borderColor: '#51446A' },
-  outingButtonText: { color: '#E2D6FF', fontSize: 12, fontWeight: '800' },
+  outingButton: { alignItems: 'center', paddingVertical: 13, marginTop: 7, borderRadius: 13, borderWidth: 1, borderColor: colors.accentBorder },
+  outingButtonText: { color: colors.accentText, fontSize: 12, fontWeight: '800' },
   sectionTitleBlock: { marginTop: 24, marginBottom: 12 },
   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '900', letterSpacing: -0.3 },
   sectionSubtitle: { color: colors.muted, fontSize: 11, marginTop: 4 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   pill: { borderRadius: 99, paddingHorizontal: 12, paddingVertical: 9, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  pillActive: { backgroundColor: '#41335C', borderColor: colors.lilac },
-  pillText: { color: '#C0B9CB', fontSize: 11, fontWeight: '700' },
-  pillTextActive: { color: '#F0E7FF' },
+  pillActive: { backgroundColor: colors.accentSurface, borderColor: colors.lilac },
+  pillText: { color: colors.pillText, fontSize: 11, fontWeight: '700' },
+  pillTextActive: { color: colors.accentText },
   venueCard: { backgroundColor: colors.surface, borderRadius: 18, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 10 },
   eventCard: { backgroundColor: colors.surface, borderRadius: 18, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 10 },
   eventPoster: { width: '100%', height: 190, borderRadius: 13, marginBottom: 12, backgroundColor: colors.surfaceLight },
@@ -3329,15 +3576,15 @@ const styles = StyleSheet.create({
   eventDetailsButton: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 11, borderWidth: 1, borderColor: colors.border, paddingVertical: 10, paddingHorizontal: 2 },
   eventDetailsText: { color: colors.text, fontSize: 9, fontWeight: '800' },
   eventTicketButton: { flex: 1, alignItems: 'center', borderRadius: 11, backgroundColor: colors.lilac, paddingVertical: 10 },
-  eventTicketText: { color: '#21192E', fontSize: 11, fontWeight: '900' },
+  eventTicketText: { color: colors.onAccent, fontSize: 11, fontWeight: '900' },
   eventApproval: { color: colors.coral, fontSize: 9, fontWeight: '900', marginTop: 8 },
   venueHeader: { flexDirection: 'row', alignItems: 'center' },
-  venueIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: '#302843', alignItems: 'center', justifyContent: 'center', marginRight: 11 },
+  venueIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: colors.iconSurface, alignItems: 'center', justifyContent: 'center', marginRight: 11 },
   venueIconText: { color: colors.lilac, fontSize: 17 },
   venueMain: { flex: 1 },
   venueName: { color: colors.text, fontSize: 13, fontWeight: '800' },
   venueMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
-  crowdTag: { color: colors.coral, backgroundColor: '#3B292E', paddingHorizontal: 9, paddingVertical: 6, borderRadius: 99, fontSize: 9, fontWeight: '800' },
+  crowdTag: { color: colors.coral, backgroundColor: colors.alertSurface, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 99, fontSize: 9, fontWeight: '800' },
   venueFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, marginTop: 13 },
   trend: { color: colors.muted, fontSize: 10 },
   textLink: { color: colors.lilac, fontSize: 11, fontWeight: '800' },
@@ -3373,9 +3620,9 @@ const styles = StyleSheet.create({
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   calendarWeekday: { width: '14.285%', color: colors.muted, textAlign: 'center', fontSize: 10, fontWeight: '800', paddingVertical: 7 },
   calendarDay: { width: '13.8%', height: 40, marginBottom: 3, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  calendarDaySelected: { backgroundColor: '#41335C' },
+  calendarDaySelected: { backgroundColor: colors.accentSurface },
   calendarDayText: { color: colors.text, fontSize: 11 },
-  calendarDayTextSelected: { color: '#FFFFFF', fontWeight: '900' },
+  calendarDayTextSelected: { color: colors.accentText, fontWeight: '900' },
   calendarEventDot: { position: 'absolute', bottom: 4, width: 4, height: 4, borderRadius: 2, backgroundColor: colors.coral },
   calendarEventDotSelected: { backgroundColor: colors.lilac },
   calendarSelectedDate: { color: colors.lilac, fontSize: 11, fontWeight: '900', marginTop: 8 },
@@ -3385,27 +3632,27 @@ const styles = StyleSheet.create({
   consentRow: { flexDirection: 'row', alignItems: 'center', marginTop: 14 },
   checkbox: { width: 20, height: 20, borderRadius: 5, borderWidth: 1, borderColor: colors.muted, marginRight: 9, alignItems: 'center', justifyContent: 'center' },
   checkboxChecked: { backgroundColor: colors.lilac, borderColor: colors.lilac },
-  checkboxCheck: { color: '#21192E', fontSize: 13, fontWeight: '900' },
+  checkboxCheck: { color: colors.onAccent, fontSize: 13, fontWeight: '900' },
   consentText: { flex: 1, color: colors.text, fontSize: 12, lineHeight: 18 },
   legalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 18, borderBottomWidth: 1, borderBottomColor: colors.border },
   legalContent: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 },
   legalSection: { marginTop: 20 },
   legalBody: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 7 },
-  partnerBox: { backgroundColor: '#242A26', borderWidth: 1, borderColor: '#34463A', borderRadius: 13, marginTop: 13, padding: 12 },
+  partnerBox: { backgroundColor: colors.subtleSurface, borderWidth: 1, borderColor: colors.border, borderRadius: 13, marginTop: 13, padding: 12 },
   partnerLabel: { color: colors.green, fontSize: 9, letterSpacing: 1.2, fontWeight: '900' },
-  partnerOffer: { color: '#D5DED8', fontSize: 11, lineHeight: 16, marginTop: 5 },
+  partnerOffer: { color: colors.text, fontSize: 11, lineHeight: 16, marginTop: 5 },
   partnerButton: { alignSelf: 'flex-start', marginTop: 9 },
   partnerButtonText: { color: colors.green, fontWeight: '800', fontSize: 10 },
   outingCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 9 },
-  smallButton: { backgroundColor: '#41335C', borderRadius: 10, paddingHorizontal: 13, paddingVertical: 8 },
-  smallButtonText: { color: '#F0E7FF', fontSize: 10, fontWeight: '800' },
+  smallButton: { backgroundColor: colors.accentSurface, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 8 },
+  smallButtonText: { color: colors.accentText, fontSize: 10, fontWeight: '800' },
   memberTag: { color: colors.green, fontSize: 9, fontWeight: '900', letterSpacing: 0.5 },
   addFriendRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 12 },
   friendInput: { flex: 1 },
   friendCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 12, marginBottom: 9 },
   memberProfileCard: { alignItems: 'center', backgroundColor: colors.surface, borderRadius: 18, borderWidth: 1, borderColor: colors.border, padding: 18 },
   memberAvatar: { width: 92, height: 92, borderRadius: 32, backgroundColor: colors.surfaceLight },
-  memberAvatarPlaceholder: { width: 92, height: 92, borderRadius: 32, backgroundColor: '#41335C', alignItems: 'center', justifyContent: 'center' },
+  memberAvatarPlaceholder: { width: 92, height: 92, borderRadius: 32, backgroundColor: colors.memberAvatarSurface, alignItems: 'center', justifyContent: 'center' },
   memberAvatarText: { color: colors.lilac, fontSize: 36, fontWeight: '900' },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 10 },
   memberPhoto: { width: 96, height: 96, borderRadius: 14, backgroundColor: colors.surfaceLight },
@@ -3415,7 +3662,7 @@ const styles = StyleSheet.create({
   chatHeaderTitle: { flex: 1, alignItems: 'flex-end' },
   chatMessages: { minHeight: 180, maxHeight: 480, backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 10 },
   chatBubble: { maxWidth: '85%', paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, marginVertical: 4 },
-  chatBubbleOwn: { alignSelf: 'flex-end', backgroundColor: '#41335C' },
+  chatBubbleOwn: { alignSelf: 'flex-end', backgroundColor: colors.accentSurface },
   chatBubbleOther: { alignSelf: 'flex-start', backgroundColor: colors.surfaceLight },
   chatSender: { color: colors.lilac, fontSize: 10, fontWeight: '800', marginBottom: 4 },
   chatBody: { color: colors.text, fontSize: 13, lineHeight: 18 },
@@ -3424,59 +3671,59 @@ const styles = StyleSheet.create({
   chatInput: { flex: 1, minHeight: 44, maxHeight: 120 },
   groupTitleInput: { marginTop: 10, marginBottom: 12 },
   conversationCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 9 },
-  conversationUnread: { minWidth: 24, overflow: 'hidden', textAlign: 'center', color: '#21192E', backgroundColor: colors.lilac, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 4, fontSize: 10, fontWeight: '900' },
+  conversationUnread: { minWidth: 24, overflow: 'hidden', textAlign: 'center', color: colors.onAccent, backgroundColor: colors.lilac, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 4, fontSize: 10, fontWeight: '900' },
   checkinCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surface, borderRadius: 15, borderWidth: 1, borderColor: colors.border, padding: 12, marginBottom: 8 },
-  checkinMarker: { width: 35, height: 35, borderRadius: 12, backgroundColor: '#302843', alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  checkinMarker: { width: 35, height: 35, borderRadius: 12, backgroundColor: colors.iconSurface, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
   checkinMarkerText: { color: colors.lilac, fontSize: 20 },
   checkinLive: { color: colors.green, fontWeight: '900', fontSize: 8, letterSpacing: 0.8 },
   friendAvatar: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  friendInitial: { color: '#241C30', fontWeight: '900', fontSize: 15 },
+  friendInitial: { color: colors.onAccent, fontWeight: '900', fontSize: 15 },
   friendMeta: { flex: 1, paddingLeft: 11 },
   friendName: { color: colors.text, fontSize: 12, fontWeight: '800' },
   friendDrink: { color: colors.muted, fontSize: 10, marginTop: 3 },
-  cheersButton: { backgroundColor: '#33273D', borderRadius: 9, paddingHorizontal: 10, paddingVertical: 8, marginRight: 6 },
-  cheersText: { color: '#E6D5FF', fontSize: 9, fontWeight: '800' },
+  cheersButton: { backgroundColor: colors.noticeSurface, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 8, marginRight: 6 },
+  cheersText: { color: colors.noticeText, fontSize: 9, fontWeight: '800' },
   trustButton: { borderColor: colors.border, borderWidth: 1, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 7 },
-  trustButtonOn: { borderColor: '#456650', backgroundColor: '#24352C' },
+  trustButtonOn: { borderColor: colors.trustBorder, backgroundColor: colors.trustSurface },
   trustText: { color: colors.muted, fontSize: 8, fontWeight: '800' },
   trustTextOn: { color: colors.green },
-  safetyCard: { backgroundColor: '#302025', borderRadius: 22, borderWidth: 1, borderColor: '#60353C', padding: 18 },
-  safetyEyebrow: { color: '#FFA99B', fontSize: 9, letterSpacing: 1.4, fontWeight: '900' },
+  safetyCard: { backgroundColor: colors.safetySurface, borderRadius: 22, borderWidth: 1, borderColor: colors.safetyBorder, padding: 18 },
+  safetyEyebrow: { color: colors.safetyAccent, fontSize: 9, letterSpacing: 1.4, fontWeight: '900' },
   safetyTitle: { color: colors.text, fontSize: 20, fontWeight: '900', lineHeight: 27, marginTop: 9 },
-  safetyCopy: { color: '#CFB8B8', fontSize: 11, lineHeight: 17, marginTop: 8 },
+  safetyCopy: { color: colors.safetyCopy, fontSize: 11, lineHeight: 17, marginTop: 8 },
   tapOutButton: { backgroundColor: colors.coral, alignItems: 'center', borderRadius: 13, padding: 14, marginTop: 17 },
-  tapOutText: { color: '#30151C', fontWeight: '900', fontSize: 12 },
+  tapOutText: { color: colors.onAccent, fontWeight: '900', fontSize: 12 },
   homeButton: { alignItems: 'center', padding: 13, marginTop: 4 },
-  homeButtonText: { color: '#F1DADD', fontSize: 11, fontWeight: '800' },
+  homeButtonText: { color: colors.safetyMuted, fontSize: 11, fontWeight: '800' },
   settingsCard: { backgroundColor: colors.surface, borderRadius: 18, borderWidth: 1, borderColor: colors.border, padding: 15 },
   settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 14, marginBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
   settingCopy: { flex: 1, paddingRight: 8 },
   settingTitle: { color: colors.text, fontSize: 12, fontWeight: '800' },
   settingHint: { color: colors.muted, fontSize: 10, lineHeight: 15, marginTop: 4 },
   expiryTitle: { marginTop: 20, marginBottom: 10 },
-  trustedName: { color: colors.green, backgroundColor: '#1B2822', borderRadius: 11, padding: 11, marginBottom: 7, fontSize: 11, fontWeight: '700' },
-  alertCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#332327', borderRadius: 14, borderWidth: 1, borderColor: '#59363C', padding: 13, marginTop: 10 },
-  footer: { color: '#827A8D', textAlign: 'center', fontSize: 9, lineHeight: 15, marginTop: 30, paddingHorizontal: 8 },
-  businessStatus: { backgroundColor: '#272039', borderRadius: 18, borderWidth: 1, borderColor: '#403258', padding: 17, marginBottom: 13 },
+  trustedName: { color: colors.green, backgroundColor: colors.subtleSurface, borderRadius: 11, padding: 11, marginBottom: 7, fontSize: 11, fontWeight: '700' },
+  alertCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.alertSurface, borderRadius: 14, borderWidth: 1, borderColor: colors.alertBorder, padding: 13, marginTop: 10 },
+  footer: { color: colors.footer, textAlign: 'center', fontSize: 9, lineHeight: 15, marginTop: 30, paddingHorizontal: 8 },
+  businessStatus: { backgroundColor: colors.heroSurface, borderRadius: 18, borderWidth: 1, borderColor: colors.heroBorder, padding: 17, marginBottom: 13 },
   metricRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
   metricCard: { flex: 1, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 12 },
   metricValue: { color: colors.lilac, fontSize: 20, fontWeight: '900' },
   metricTitle: { color: colors.muted, fontSize: 9, marginTop: 4 },
   businessInput: { marginTop: 10 },
   coordinateInput: { flex: 1, minWidth: 100 },
-  discoveryCard: { alignItems: 'center', backgroundColor: '#272039', borderRadius: 22, borderWidth: 1, borderColor: '#403258', padding: 20 },
-  discoveryAvatar: { width: 76, height: 76, borderRadius: 27, backgroundColor: '#D5B6FF', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  discoveryAvatarText: { color: '#241B33', fontWeight: '900', fontSize: 30 },
+  discoveryCard: { alignItems: 'center', backgroundColor: colors.heroSurface, borderRadius: 22, borderWidth: 1, borderColor: colors.heroBorder, padding: 20 },
+  discoveryAvatar: { width: 76, height: 76, borderRadius: 27, backgroundColor: colors.discoveryAvatar, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  discoveryAvatarText: { color: colors.onAccent, fontWeight: '900', fontSize: 30 },
   discoveryName: { color: colors.text, fontSize: 21, fontWeight: '900' },
   discoveryDistance: { color: colors.lilac, fontSize: 11, marginTop: 5 },
   discoveryVenue: { color: colors.green, fontSize: 11, marginTop: 10 },
   discoveryBio: { color: colors.text, fontSize: 13, lineHeight: 20, textAlign: 'center', marginTop: 14 },
   discoveryDrink: { color: colors.muted, fontSize: 11, marginTop: 10 },
   swipeRow: { flexDirection: 'row', gap: 12, marginTop: 20 },
-  passButton: { backgroundColor: '#32252F', borderWidth: 1, borderColor: '#68434D', borderRadius: 14, paddingVertical: 13, paddingHorizontal: 26 },
-  passText: { color: '#FFB4B4', fontWeight: '900' },
+  passButton: { backgroundColor: colors.negativeSurface, borderWidth: 1, borderColor: colors.negativeBorder, borderRadius: 14, paddingVertical: 13, paddingHorizontal: 26 },
+  passText: { color: colors.negativeText, fontWeight: '900' },
   likeButton: { backgroundColor: colors.lilac, borderRadius: 14, paddingVertical: 13, paddingHorizontal: 26 },
-  likeText: { color: '#21192E', fontWeight: '900' },
+  likeText: { color: colors.onAccent, fontWeight: '900' },
   blockLink: { marginTop: 15, padding: 6 },
   blockLinkText: { color: colors.muted, fontSize: 10, textDecorationLine: 'underline' },
   heatLegend: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 2 },
@@ -3484,4 +3731,5 @@ const styles = StyleSheet.create({
   heatLegendDot: { width: 9, height: 9, borderRadius: 5 },
   heatLegendText: { color: colors.muted, fontSize: 9, fontWeight: '700' },
   mapAttribution: { color: colors.muted, fontSize: 9, lineHeight: 15, marginTop: 9 },
-});
+  });
+}

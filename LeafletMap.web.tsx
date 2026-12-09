@@ -12,6 +12,7 @@ export default function LeafletMap({
   onTicketClick,
   onFavoriteToggle,
   onSocialLink,
+  theme = 'dark',
 }: {
   heat: HeatPoint[];
   venues: HeatVenue[];
@@ -21,6 +22,7 @@ export default function LeafletMap({
   onTicketClick?: (eventId: number) => void;
   onFavoriteToggle?: (kind: 'venue' | 'event', id: number) => void;
   onSocialLink?: (url: string) => void;
+  theme?: 'light' | 'dark';
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
 
@@ -53,7 +55,7 @@ export default function LeafletMap({
       <iframe
         title="Klink! venue and event map"
         ref={frameRef}
-        srcDoc={createLeafletDocument(heat, venues, { selectable, selectedLocation })}
+        srcDoc={createLeafletDocument(heat, venues, { selectable, selectedLocation, theme })}
         style={styles.frame}
         sandbox="allow-scripts allow-same-origin"
       />

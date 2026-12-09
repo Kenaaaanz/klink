@@ -53,6 +53,8 @@ Set `EXPO_PUBLIC_CARTO_API_KEY` in the project-root `.env` to your CARTO API key
 
 Open the app in Expo Go, an emulator, or a simulator. Android emulators use `10.0.2.2` to reach the host computer. The app uses the browser hostname on web and Expo's development-server hostname in Expo Go, so a phone does not send API requests to its own `127.0.0.1`. On a physical phone:
 
+The app supports light and dark appearance, selectable before login or from the Profile page; the choice is saved on the device. Its K! logo is included as transparent PNGs in `assets\klink-logo.png` and `assets\klink-logo-on-dark.png`.
+
 1. Connect the phone and computer to the same Wi-Fi network; turn off VPNs or guest-network isolation while testing.
 2. Start Expo in LAN mode with `npx expo start --lan`. If you set `EXPO_PUBLIC_API_URL`, use your computer's LAN address **and** port, for example `http://192.168.1.25:8000/api` (not `http://127.0.0.1/api`).
 3. Keep Django bound to all interfaces with `python manage.py runserver 0.0.0.0:8000`. Allow inbound TCP port 8000 through the computer's firewall for your private network.

@@ -40,6 +40,7 @@ export function createLeafletDocument(
   options: {
     selectable?: boolean;
     selectedLocation?: MapLocation | null;
+    theme?: 'light' | 'dark';
   } = {},
 ) {
   const heatData = safeJson(heat.map((point) => [
@@ -55,36 +56,62 @@ export function createLeafletDocument(
     `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(cartoApiKey)}`,
   );
   const hasCartoApiKey = safeJson(cartoApiKey.length > 0);
+  const mapTheme = options.theme === 'light'
+    ? {
+        background: '#F7F4FC',
+        surface: '#FFFFFF',
+        text: '#241C30',
+        muted: '#6E647B',
+        border: '#DDD4E9',
+        pin: '#FFFFFF',
+        accent: '#7042B8',
+        input: '#FFFFFF',
+        warning: '#F9ECE0',
+        warningText: '#70411A',
+      }
+    : {
+        background: '#11151B',
+        surface: '#20252D',
+        text: '#F5F7FA',
+        muted: '#C0C8D2',
+        border: '#39414C',
+        pin: '#252C35',
+        accent: '#A98CFF',
+        input: '#11151B',
+        warning: '#592F22',
+        warningText: '#FFFFFF',
+      };
   return `<!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-html,body,#map{height:100%;margin:0;background:#11151b}
-.leaflet-container{background:#11151b;font:13px system-ui,-apple-system,Segoe UI,sans-serif}
+:root{--map-bg:${mapTheme.background};--map-surface:${mapTheme.surface};--map-text:${mapTheme.text};--map-muted:${mapTheme.muted};--map-border:${mapTheme.border};--map-pin:${mapTheme.pin};--map-accent:${mapTheme.accent};--map-input:${mapTheme.input};--map-warning:${mapTheme.warning};--map-warning-text:${mapTheme.warningText}}
+html,body,#map{height:100%;margin:0;background:var(--map-bg)}
+.leaflet-container{background:var(--map-bg);font:13px system-ui,-apple-system,Segoe UI,sans-serif}
 .leaflet-control-attribution{font-size:9px}
-.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#20252d;color:#f5f7fa}
-.leaflet-popup-content-wrapper{border:1px solid #39414c;border-radius:14px}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--map-surface);color:var(--map-text)}
+.leaflet-popup-content-wrapper{border:1px solid var(--map-border);border-radius:14px}
 .leaflet-popup-content{margin:12px;width:220px!important}
-.pin{width:42px;height:42px;border:3px solid #aeb8c5;border-radius:50%;background:#252c35;box-shadow:0 3px 12px #0009;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.pin{width:42px;height:42px;border:3px solid var(--map-muted);border-radius:50%;background:var(--map-pin);box-shadow:0 3px 12px #0009;overflow:hidden;display:flex;align-items:center;justify-content:center}
 .pin img{width:100%;height:100%;object-fit:cover}
-.pin span{font-size:16px;font-weight:800;color:#f5f7fa}
+.pin span{font-size:16px;font-weight:800;color:var(--map-text)}
 .pin.event{border-color:#a98cff}
 .pin.Poppin{border-color:#ff8e72}.pin.Packed{border-color:#ff6262}.pin.Chill{border-color:#55d6be}
 .popup-title{font-size:15px;font-weight:800;margin-bottom:4px}
-.popup-meta{font-size:11px;color:#c0c8d2;margin-bottom:6px;line-height:1.45}
-.popup-status{display:inline-block;border-radius:99px;background:#303944;padding:4px 8px;font-size:10px;font-weight:700;margin:3px 0 7px}
-.popup-event{border-top:1px solid #39414c;margin-top:8px;padding-top:8px}
-.popup-button{width:100%;border:0;border-radius:9px;padding:9px;background:#a98cff;color:#1b1725;font-weight:800;margin-top:8px}
-.legend,.picker{font:11px system-ui;color:#f5f7fa;background:#20252df2;border:1px solid #39414c;border-radius:11px;padding:8px 10px}
+.popup-meta{font-size:11px;color:var(--map-muted);margin-bottom:6px;line-height:1.45}
+.popup-status{display:inline-block;border-radius:99px;background:var(--map-bg);padding:4px 8px;font-size:10px;font-weight:700;margin:3px 0 7px}
+.popup-event{border-top:1px solid var(--map-border);margin-top:8px;padding-top:8px}
+.popup-button{width:100%;border:0;border-radius:9px;padding:9px;background:var(--map-accent);color:var(--map-surface);font-weight:800;margin-top:8px}
+.legend,.picker{font:11px system-ui;color:var(--map-text);background:var(--map-surface);border:1px solid var(--map-border);border-radius:11px;padding:8px 10px}
 .legend strong{display:block;margin-bottom:3px}.picker{padding:8px 10px}
-.place-search{width:min(270px,calc(100vw - 90px));font:12px system-ui;color:#f5f7fa;background:#20252df2;border:1px solid #39414c;border-radius:11px;padding:8px}
-.place-search input{box-sizing:border-box;width:100%;border:1px solid #59616c;border-radius:7px;background:#11151b;color:#f5f7fa;padding:9px;font:12px system-ui}
-.place-search input::placeholder{color:#aab3be}
+.place-search{width:min(270px,calc(100vw - 90px));font:12px system-ui;color:var(--map-text);background:var(--map-surface);border:1px solid var(--map-border);border-radius:11px;padding:8px}
+.place-search input{box-sizing:border-box;width:100%;border:1px solid var(--map-border);border-radius:7px;background:var(--map-input);color:var(--map-text);padding:9px;font:12px system-ui}
+.place-search input::placeholder{color:var(--map-muted)}
 .place-results{max-height:160px;overflow:auto;margin-top:5px}
-.place-result{display:block;width:100%;text-align:left;border:0;border-top:1px solid #39414c;background:transparent;color:#f5f7fa;padding:8px 3px;font:11px/1.35 system-ui}
-.place-result strong,.place-result span{display:block}.place-result span{color:#aab3be;margin-top:3px}
-.place-status{color:#c0c8d2;font-size:10px;padding:7px 3px}
-.map-config-warning{position:absolute;z-index:1000;top:10px;left:10px;right:10px;padding:9px 12px;border-radius:10px;background:#592f22;color:#fff;font:12px system-ui;text-align:center}
+.place-result{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--map-border);background:transparent;color:var(--map-text);padding:8px 3px;font:11px/1.35 system-ui}
+.place-result strong,.place-result span{display:block}.place-result span{color:var(--map-muted);margin-top:3px}
+.place-status{color:var(--map-muted);font-size:10px;padding:7px 3px}
+.map-config-warning{position:absolute;z-index:1000;top:10px;left:10px;right:10px;padding:9px 12px;border-radius:10px;background:var(--map-warning);color:var(--map-warning-text);font:12px system-ui;text-align:center}
 </style></head>
 <body><div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

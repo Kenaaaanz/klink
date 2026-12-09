@@ -13,6 +13,7 @@ export default function LeafletMap({
   onTicketClick,
   onFavoriteToggle,
   onSocialLink,
+  theme = 'dark',
 }: {
   heat: HeatPoint[];
   venues: HeatVenue[];
@@ -22,12 +23,14 @@ export default function LeafletMap({
   onTicketClick?: (eventId: number) => void;
   onFavoriteToggle?: (kind: 'venue' | 'event', id: number) => void;
   onSocialLink?: (url: string) => void;
+  theme?: 'light' | 'dark';
 }) {
+  const mapBackground = theme === 'light' ? '#F7F4FC' : '#100E17';
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: mapBackground }]}>
       <WebView
         originWhitelist={['*']}
-        source={{ html: createLeafletDocument(heat, venues, { selectable, selectedLocation }) }}
+        source={{ html: createLeafletDocument(heat, venues, { selectable, selectedLocation, theme }) }}
         javaScriptEnabled
         domStorageEnabled
         onMessage={(event) => {
@@ -56,7 +59,7 @@ export default function LeafletMap({
             return;
           }
         }}
-        style={styles.webView}
+        style={[styles.webView, { backgroundColor: mapBackground }]}
       />
     </View>
   );
