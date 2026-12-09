@@ -1,0 +1,10 @@
+Django>=5.2,<5.3
+djangorestframework>=3.16,<3.17
+django-cors-headers>=4.7,<5
+django-unfold>=0.91,<1
+djangorestframework-simplejwt>=5.5,<6
+python-dotenv>=1.0,<2
+channels[daphne]>=4.2,<5
+channels-redis>=4.2,<5
+psycopg2-binary>=2.9,<3
+pyOpenSSL>=25,<27

@@ -1,0 +1,58 @@
+{% extends "admin/base.html" %}
+{% load i18n %}
+
+{% block title %}{{ title }} | {{ site_title|default:_("Klink! Admin") }}{% endblock %}
+
+{% block branding %}
+  {% include "unfold/helpers/site_branding.html" %}
+{% endblock %}
+
+{% block content %}
+  <div class="space-y-6">
+    <header>
+      <h1 class="text-2xl font-semibold text-font-important-light dark:text-font-important-dark">Klink! engagement overview</h1>
+      <p class="mt-1 text-sm text-font-subtle-light dark:text-font-subtle-dark">Product activity across the last 14 days.</p>
+      <p class="mt-3 text-sm">
+        <a class="font-semibold text-primary-600 dark:text-primary-400" href="{% url 'admin:buddy_event_changelist' %}">
+          {{ pending_event_count }} event{{ pending_event_count|pluralize }} awaiting review
+        </a>
+        <span class="mx-2 text-font-subtle-light dark:text-font-subtle-dark">·</span>
+        {{ approved_event_count }} approved events
+      </p>
+    </header>
+
+    <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <article class="rounded-default border border-base-200 bg-white p-5 dark:border-base-800 dark:bg-base-900">
+        <p class="text-xs text-font-subtle-light dark:text-font-subtle-dark">Registered users</p>
+        <p class="mt-2 text-3xl font-semibold text-font-important-light dark:text-font-important-dark">{{ total_user_count }}</p>
+      </article>
+      <article class="rounded-default border border-base-200 bg-white p-5 dark:border-base-800 dark:bg-base-900">
+        <p class="text-xs text-font-subtle-light dark:text-font-subtle-dark">Active users · last 24 hours</p>
+        <p class="mt-2 text-3xl font-semibold text-font-important-light dark:text-font-important-dark">{{ active_user_count }}</p>
+      </article>
+      <a href="{% url 'admin:buddy_establishment_changelist' %}" class="rounded-default border border-base-200 bg-white p-5 dark:border-base-800 dark:bg-base-900">
+        <p class="text-xs text-font-subtle-light dark:text-font-subtle-dark">Establishments awaiting review</p>
+        <p class="mt-2 text-3xl font-semibold text-font-important-light dark:text-font-important-dark">{{ pending_establishment_count }}</p>
+      </a>
+      <a href="{% url 'admin:buddy_event_changelist' %}?approval_status__exact=pending" class="rounded-default border border-base-200 bg-white p-5 dark:border-base-800 dark:bg-base-900">
+        <p class="text-xs text-font-subtle-light dark:text-font-subtle-dark">Events awaiting review</p>
+        <p class="mt-2 text-3xl font-semibold text-font-important-light dark:text-font-important-dark">{{ pending_event_count }}</p>
+      </a>
+    </section>
+
+    <section class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      {% for chart in engagement_charts %}
+        <article class="rounded-default border border-base-200 bg-white p-5 dark:border-base-800 dark:bg-base-900">
+          <h2 class="text-base font-semibold text-font-important-light dark:text-font-important-dark">{{ chart.title }}</h2>
+          <p class="mt-1 text-xs text-font-subtle-light dark:text-font-subtle-dark">{{ chart.description }}</p>
+          <div class="mt-4 w-full overflow-hidden">{{ chart.svg }}</div>
+        </article>
+      {% endfor %}
+    </section>
+
+    <section class="rounded-default border border-base-200 bg-white p-5 dark:border-base-800 dark:bg-base-900">
+      <h2 class="mb-4 text-base font-semibold text-font-important-light dark:text-font-important-dark">{% translate "Administration" %}</h2>
+      {% include "admin/app_list.html" with app_list=app_list show_changelinks=True %}
+    </section>
+  </div>
+{% endblock %}
