@@ -135,6 +135,8 @@ This is a runnable MVP, not a launch-ready safety service. Before real users: se
 
 On Render, Django admin styling requires collected static files and WhiteNoise. With the repository root as the Render root directory, include `pip install -r backend/requirements.txt && python backend/manage.py collectstatic --noinput && python backend/manage.py migrate` in the build command. `STATIC_ROOT` is `backend/staticfiles`, and WhiteNoise serves `/static/` from the web service.
 
+For the Render admin login, `CSRF_TRUSTED_ORIGINS` defaults to `https://klink-6rss.onrender.com`. Set it to the full HTTPS origin (scheme included, no path) if the service uses a different or additional custom domain. Set `DJANGO_DEBUG=false` and a strong private `DJANGO_SECRET_KEY` in Render; secure session and CSRF cookies are enabled automatically when debug is off.
+
 ## Tests
 
 ```powershell
