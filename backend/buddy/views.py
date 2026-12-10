@@ -7,7 +7,6 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import authenticate
-from django.core.mail import send_mail
 from django.db import connection, models, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -44,6 +43,7 @@ from .models import (
     VoucherClaim,
     WebSocketTicket,
 )
+from .tasks import send_verification_email
 from .serializers import (
     LocationPinSerializer,
     OutingSerializer,
@@ -332,17 +332,27 @@ class RegisterView(APIView):
                 expires_at=timezone.now() + timedelta(minutes=10),
             )
             if channel == "email":
-                send_mail(
-                    "Your Klink! verification code",
-                    f"Your verification code is {code}. It expires in 10 minutes.",
-                    settings.DEFAULT_FROM_EMAIL,
-                    [user.email],
-                    fail_silently=False,
+                transaction.on_commit(
+                    lambda email=user.email, verification_code=code: (
+                        send_verification_email.apply_async(
+                            args=(email, verification_code),
+                            expires=480,
+                            retry=False,
+                        )
+                    )
                 )
-            else:
+            elif settings.DEBUG:
                 print(f"Klink! development SMS for {user.phone}: {code}")
         return Response(
-            {"message": "Check your email and phone for verification codes.", "username": user.username},
+            {
+                "message": (
+                    "Account created. Check your email and the Django terminal for verification codes."
+                    if settings.DEBUG
+                    else "Account created. Check your email for a verification code. "
+                    "SMS delivery is not configured, so phone verification is unavailable."
+                ),
+                "username": user.username,
+            },
             status=status.HTTP_201_CREATED,
         )
 

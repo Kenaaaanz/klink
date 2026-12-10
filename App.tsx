@@ -591,11 +591,16 @@ function AppContent() {
   const refresh = useCallback(async (activeToken = token) => {
     const data = await api<Dashboard>('/dashboard/', activeToken);
     setDashboard(data);
-    const crew = await api<Friend[]>('/friends/', activeToken);
+    const [crew, favorites, chatList, calendar] = await Promise.all([
+      api<Friend[]>('/friends/', activeToken),
+      api<FavoritesData>('/favorites/', activeToken),
+      api<ConversationSummary[]>('/conversations/', activeToken),
+      api<EventInfo[]>('/event-calendar/', activeToken),
+    ]);
     setFriends(crew);
-    await loadFavorites(activeToken);
-    await loadConversations(activeToken);
-    await loadCalendar(activeToken);
+    setFavoritesData(favorites);
+    setConversations(chatList);
+    setCalendarEvents(calendar);
   }, [token]);
 
   const refreshEstablishment = useCallback(async (activeToken = token) => {
@@ -755,7 +760,7 @@ function AppContent() {
 
   async function register() {
     await run(async () => {
-      await api('/auth/register/', undefined, 'POST', {
+      const result = await api<{ message: string }>('/auth/register/', undefined, 'POST', {
         username,
         email,
         phone: phone.replace(/[\s()-]/g, ''),
@@ -765,7 +770,7 @@ function AppContent() {
         privacy_acknowledged: privacyAccepted,
       });
       setAuthMode('verify');
-      setNotice('Account created. Check your email and the Django terminal for your verification codes.');
+      setNotice(result.message);
     });
   }
 

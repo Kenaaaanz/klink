@@ -137,6 +137,8 @@ On Render, Django admin styling requires collected static files and WhiteNoise. 
 
 For the Render admin login, `CSRF_TRUSTED_ORIGINS` defaults to `https://klink-6rss.onrender.com`. Set it to the full HTTPS origin (scheme included, no path) if the service uses a different or additional custom domain. Set `DJANGO_DEBUG=false` and a strong private `DJANGO_SECRET_KEY` in Render; secure session and CSRF cookies are enabled automatically when debug is off.
 
+Verification emails are sent by Celery after the account transaction commits. For Render, set `REDIS_URL` to the internal URL of a Render Key Value instance on both the web service and a Background Worker, and start the worker with `cd backend && celery -A config worker --loglevel=info`. Celery reuses `REDIS_URL` as its broker; `CELERY_BROKER_URL` may override it. The web service and worker must deploy the same code. Locally, Celery runs tasks eagerly and emails use Django's configured email backend. SMS delivery is not integrated; production phone verification cannot complete until an SMS provider is configured.
+
 ## Tests
 
 ```powershell

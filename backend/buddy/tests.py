@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib import admin
+from django.core import mail
 from django.test import RequestFactory
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -21,6 +22,7 @@ from .models import (
     User,
     Venue,
 )
+from .tasks import send_verification_email
 
 
 class KlinkApiTests(TestCase):
@@ -61,6 +63,38 @@ class KlinkApiTests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertFalse(User.objects.filter(username="no-consent").exists())
+
+    @override_settings(DEBUG=False, CELERY_TASK_ALWAYS_EAGER=False)
+    @patch("buddy.views.send_verification_email.apply_async")
+    def test_registration_queues_verification_email_after_commit(self, enqueue_email):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post("/api/auth/register/", {
+                "username": "queuedbuddy",
+                "email": "queuedbuddy@example.test",
+                "phone": "+15551110006",
+                "date_of_birth": "1994-01-01",
+                "password": "Str0ng!R3dWine123",
+                "terms_accepted": True,
+                "privacy_acknowledged": True,
+            }, format="json")
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(User.objects.filter(username="queuedbuddy").exists())
+        enqueue_email.assert_called_once()
+        self.assertEqual(enqueue_email.call_args.kwargs["expires"], 480)
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="no-reply@example.test",
+    )
+    def test_verification_email_task_sends_message(self):
+        result = send_verification_email.apply(
+            args=("newbuddy@example.test", "123456")
+        ).get()
+
+        self.assertEqual(result, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("123456", mail.outbox[0].body)
 
     def test_favorites_search_follow_and_show_events_from_saved_items(self):
         creator_user = User.objects.create_user(

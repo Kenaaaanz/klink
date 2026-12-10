@@ -10,3 +10,4 @@ psycopg2-binary>=2.9,<3
 pyOpenSSL>=25,<27
 gunicorn
 whitenoise>=6.9,<7
+celery[redis]>=5.5,<6
