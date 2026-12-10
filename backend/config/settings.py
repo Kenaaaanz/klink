@@ -33,7 +33,6 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    *(["django.contrib.gis"] if DB_ENGINE == "postgis" else []),
     "rest_framework",
     "rest_framework.authtoken",
     "corsheaders",
@@ -84,7 +83,7 @@ CHANNEL_LAYERS = {
 DATABASES = {
     "default": (
         {
-            "ENGINE": "django.contrib.gis.db.backends.postgis",
+            "ENGINE": "django.db.backends.postgresql",
             "NAME": os.getenv("POSTGRES_DB", "boozebuddy"),
             "USER": os.getenv("POSTGRES_USER", "boozebuddy"),
             "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
