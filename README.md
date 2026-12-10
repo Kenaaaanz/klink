@@ -133,6 +133,8 @@ The app presents versioned Terms of Service and a Data Privacy Notice during bot
 
 This is a runnable MVP, not a launch-ready safety service. Before real users: set a strong `DJANGO_SECRET_KEY`, turn `DJANGO_DEBUG` off, configure HTTPS/hosts/CORS, a production database and backups, real email delivery and abuse controls, push notifications, rate limits and monitoring, privacy/retention policies, moderation/reporting, and emergency-response review. SMS is intentionally not implemented. Discovery is opt-in and limited to verified adults with a current temporary pin; returned cards never contain exact coordinates, reciprocal likes create matches, and users can block accounts. Heatmap cells are hidden until at least three active pins contribute. Map tiles require CARTO and OpenStreetMap attribution and must follow their usage policies. Establishment accounts and event submissions require admin approval. Redis-backed websocket updates are enabled by `REDIS_URL`; the client falls back to 15-second polling if sockets are unavailable.
 
+On Render, Django admin styling requires collected static files and WhiteNoise. With the repository root as the Render root directory, include `pip install -r backend/requirements.txt && python backend/manage.py collectstatic --noinput && python backend/manage.py migrate` in the build command. `STATIC_ROOT` is `backend/staticfiles`, and WhiteNoise serves `/static/` from the web service.
+
 ## Tests
 
 ```powershell

@@ -9,3 +9,4 @@ channels-redis>=4.2,<5
 psycopg2-binary>=2.9,<3
 pyOpenSSL>=25,<27
 gunicorn
+whitenoise>=6.9,<7
