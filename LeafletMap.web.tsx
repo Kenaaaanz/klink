@@ -13,6 +13,7 @@ export default function LeafletMap({
   onFavoriteToggle,
   onSocialLink,
   theme = 'dark',
+  fullScreen = false,
 }: {
   heat: HeatPoint[];
   venues: HeatVenue[];
@@ -23,6 +24,7 @@ export default function LeafletMap({
   onFavoriteToggle?: (kind: 'venue' | 'event', id: number) => void;
   onSocialLink?: (url: string) => void;
   theme?: 'light' | 'dark';
+  fullScreen?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
 
@@ -51,7 +53,7 @@ export default function LeafletMap({
   }, [onLocationSelected, onTicketClick, onFavoriteToggle, onSocialLink]);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, fullScreen && styles.fullScreenContainer]}>
       <iframe
         title="Klink! venue and event map"
         ref={frameRef}
@@ -65,5 +67,6 @@ export default function LeafletMap({
 
 const styles = StyleSheet.create({
   container: { height: 390, overflow: 'hidden', borderRadius: 18, backgroundColor: '#191623' },
+  fullScreenContainer: { flex: 1, height: undefined, borderRadius: 0 },
   frame: { width: '100%', height: '100%', borderWidth: 0 },
 });

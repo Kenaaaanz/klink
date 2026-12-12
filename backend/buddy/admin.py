@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.db import transaction
 from django.utils import timezone
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 
@@ -21,6 +22,7 @@ from .models import (
     VoucherClaim,
     WebSocketTicket,
 )
+from .tasks import queue_transactional_email
 
 
 @admin.register(User)
@@ -60,6 +62,29 @@ class EstablishmentAdmin(SuperadminOnlyAdmin):
     list_filter = ("verification_status", "establishment_type")
     search_fields = ("business_name", "contact_email")
 
+    def save_model(self, request, obj, form, change):
+        previous_status = None
+        if change:
+            previous_status = Establishment.objects.filter(pk=obj.pk).values_list(
+                "verification_status", flat=True
+            ).first()
+        super().save_model(request, obj, form, change)
+        if previous_status and previous_status != obj.verification_status:
+            status_label = obj.get_verification_status_display()
+            queue_transactional_email(
+                obj.contact_email,
+                f"Your Klink! account review: {status_label}",
+                (
+                    f"Hi {obj.business_name},\n\n"
+                    f"The review status of your Klink! account is now {status_label.lower()}.\n"
+                    + (
+                        "You can now sign in and publish venues or events from your dashboard."
+                        if obj.verification_status == "verified"
+                        else "Please sign in to the app for details or contact the Klink! team if you need help."
+                    )
+                ),
+            )
+
 
 @admin.register(Event)
 class EventAdmin(SuperadminOnlyAdmin):
@@ -73,22 +98,51 @@ class EventAdmin(SuperadminOnlyAdmin):
     def organizer(self, event):
         return event.establishment.business_name
 
+    def _notify_reviewed(self, events, approved):
+        status_label = "approved" if approved else "not approved"
+        for event in events:
+            queue_transactional_email(
+                event.establishment.contact_email,
+                f"Your Klink! event review: {event.title}",
+                (
+                    f"Hi {event.establishment.business_name},\n\n"
+                    f"Your event “{event.title}” at {event.venue.name} was {status_label}.\n"
+                    + (
+                        "It is now available to discover in Klink!."
+                        if approved
+                        else "Please review the event details in your dashboard and contact the Klink! team if you need help."
+                    )
+                ),
+            )
+
     @admin.action(description="Approve selected events")
     def approve_selected(self, request, queryset):
+        pending_events = list(
+            queryset.filter(approval_status="pending").select_related(
+                "establishment", "venue"
+            )
+        )
         updated = queryset.filter(approval_status="pending").update(
             approval_status="approved",
             reviewed_at=timezone.now(),
             reviewed_by=request.user,
         )
+        self._notify_reviewed(pending_events, approved=True)
         self.message_user(request, f"{updated} pending event(s) approved.")
 
     @admin.action(description="Reject selected events")
     def reject_selected(self, request, queryset):
+        pending_events = list(
+            queryset.filter(approval_status="pending").select_related(
+                "establishment", "venue"
+            )
+        )
         updated = queryset.filter(approval_status="pending").update(
             approval_status="rejected",
             reviewed_at=timezone.now(),
             reviewed_by=request.user,
         )
+        self._notify_reviewed(pending_events, approved=False)
         self.message_user(request, f"{updated} pending event(s) rejected.")
 
 

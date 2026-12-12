@@ -50,7 +50,7 @@ function getApiUrl() {
   if (isLoopback(url.hostname) && !isLoopback(discoveredHost)) {
     url.hostname = discoveredHost;
   }
-  if (!url.port) {
+  if (!url.port && url.protocol === 'http:') {
     url.port = '8000';
   }
   const path = url.pathname.replace(/\/+$/, '');
@@ -275,8 +275,11 @@ async function api<T>(path: string, token?: string, method = 'GET', body?: objec
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch (error) {
+    const recoveryHint = API_URL.startsWith('https://')
+      ? 'Check that the Render service is running and this build uses the correct EXPO_PUBLIC_API_URL.'
+      : 'On a phone using local development, connect to the same Wi-Fi and run Django with "python manage.py runserver 0.0.0.0:8000".';
     throw new Error(
-      `Can't reach the Klink! API at ${API_URL}. ${error instanceof Error ? error.message : ''} On a phone, connect to the same Wi-Fi and run Django with "python manage.py runserver 0.0.0.0:8000".`,
+      `Can't reach the Klink! API at ${API_URL}. ${error instanceof Error ? error.message : ''} ${recoveryHint}`,
     );
   }
   const data = await response.json().catch(() => ({}));
@@ -493,9 +496,6 @@ export default function App() {
 
 function AppContent() {
   const { mode, setMode, colors, styles } = useTheme();
-  const brandLogo = mode === 'dark'
-    ? require('./assets/klink-logo-on-dark.png')
-    : require('./assets/klink-logo.png');
   const insets = useSafeAreaInsets();
   const [token, setToken] = useState('');
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -534,6 +534,7 @@ function AppContent() {
   const [groupTitle, setGroupTitle] = useState('');
   const [groupMembers, setGroupMembers] = useState<number[]>([]);
   const [heatmap, setHeatmap] = useState<HeatmapData>({ heat: [], venues: [], map_events: [], privacy_threshold: 3 });
+  const [mapFullscreenOpen, setMapFullscreenOpen] = useState(false);
   const [events, setEvents] = useState<EventInfo[]>([]);
   const [favoritesData, setFavoritesData] = useState<FavoritesData>({ items: [], upcoming_events: [] });
   const [calendarEvents, setCalendarEvents] = useState<EventInfo[]>([]);
@@ -1436,13 +1437,11 @@ function AppContent() {
             automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           >
             <View style={styles.brandLockup}>
-              <Image source={brandLogo} style={styles.brandMark} accessibilityLabel="K exclamation mark logo" />
               <View>
                 <Text style={styles.eyebrow}>GOOD NIGHTS, SAFER TOGETHER</Text>
                 <Text style={styles.brand}>Klink!</Text>
               </View>
             </View>
-            <Text style={styles.authIntro}>Click link, Click Klink!</Text>
             <View style={styles.themeRow}>
               <Text style={styles.settingTitle}>Appearance</Text>
               <View style={styles.themeOptions}>
@@ -1461,10 +1460,6 @@ function AppContent() {
                   </Pressable>
                 ))}
               </View>
-            </View>
-            <View style={styles.sloganRow}>
-              <Text style={styles.slogan}>Tudunde Wapi??</Text>
-              <Text style={styles.slogan}>Tokea!!!</Text>
             </View>
             <View style={styles.authCard}>
               <View style={styles.authTabs}>
@@ -1591,7 +1586,7 @@ function AppContent() {
                         </>
                       )}
                       <PrimaryButton
-                        title={authMode === 'register' ? 'Create account · 21+' : 'Sign in'}
+                        title={authMode === 'register' ? 'Create account · 18+' : 'Sign in'}
                         onPress={() => (authMode === 'register' ? register() : login())}
                         disabled={busy || (authMode === 'register' && (!termsAccepted || !privacyAccepted))}
                       />
@@ -1623,7 +1618,7 @@ function AppContent() {
                 <Text style={styles.textLink}>Data Privacy Notice</Text>
               </Pressable>
             </View>
-            <Text style={styles.disclaimer}>21+ only · Your location is private by default · Tap Out alerts your crew, not emergency services.</Text>
+            <Text style={styles.disclaimer}>18+ only · Your location is private by default · Tap Out alerts your crew, not emergency services.</Text>
           </ScrollView>
         </KeyboardAvoidingView>
         <LegalDocumentModal document={legalDocument} onClose={() => setLegalDocument(null)} />
@@ -1645,7 +1640,6 @@ function AppContent() {
         >
           <View style={styles.header}>
             <View style={styles.headerBrandRow}>
-              <Image source={brandLogo} style={styles.headerBrandMark} accessibilityLabel="K exclamation mark logo" />
               <View>
                 <Text style={styles.eyebrow}>
                   {['artist', 'event', 'concert'].includes(establishmentDashboard.establishment_type)
@@ -2050,9 +2044,8 @@ function AppContent() {
               </Pressable>
             )}
             <View style={styles.brandLockup}>
-              <Image source={brandLogo} style={styles.headerBrandMark} accessibilityLabel="K exclamation mark logo" />
               <View>
-                <Text style={styles.eyebrow}>TU DUNDE WAPI?? · TOKEA!!!</Text>
+                <Text style={styles.eyebrow}>GOOD NIGHTS, SAFER TOGETHER</Text>
                 <Text style={styles.brand}>Klink!</Text>
               </View>
             </View>
@@ -2600,6 +2593,14 @@ function AppContent() {
               ))}
             </View>
             <Text style={styles.helper}>Areas appear only after at least 3 active location pins share a map cell.</Text>
+            <Pressable
+              style={styles.mapExpandButton}
+              onPress={() => setMapFullscreenOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Expand map to full screen"
+            >
+              <Text style={styles.mapExpandButtonText}>Expand map ⛶</Text>
+            </Pressable>
             <LeafletMap
               heat={heatmap.heat}
               theme={mode}
@@ -3091,6 +3092,40 @@ function AppContent() {
           </View>
         </View>
       </Modal>
+      <Modal
+        visible={mapFullscreenOpen}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setMapFullscreenOpen(false)}
+      >
+        <SafeAreaView style={styles.safeArea}>
+          <View style={styles.mapFullscreenHeader}>
+            <Text style={styles.sectionTitle}>Venue & event map</Text>
+            <Pressable
+              style={styles.mapExpandButton}
+              onPress={() => setMapFullscreenOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close full-screen map"
+            >
+              <Text style={styles.mapExpandButtonText}>Close ×</Text>
+            </Pressable>
+          </View>
+          <LeafletMap
+            fullScreen
+            heat={heatmap.heat}
+            theme={mode}
+            venues={mapVenues.map((venue) => ({
+              ...venue,
+              is_favorited: venue.listing_type === 'event'
+                ? isFavorite('event', venue.event_id || 0)
+                : isFavorite('venue', venue.id),
+            }))}
+            onTicketClick={(eventId) => openEventTickets(eventId)}
+            onFavoriteToggle={(kind, id) => toggleFavorite(kind, id, isFavorite(kind, id))}
+            onSocialLink={openSocialLink}
+          />
+        </SafeAreaView>
+      </Modal>
       <StoryViewer
         owner={storyOwner}
         stories={storyItems}
@@ -3454,7 +3489,7 @@ function LegalDocumentModal({
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={styles.legalContent}>
-          <Text style={styles.helper}>Winda Africa Homes · Version {LEGAL_DOCUMENT_VERSION} · Effective 14 November 2026</Text>
+          <Text style={styles.helper}>Winda Africa Homes · Version {LEGAL_DOCUMENT_VERSION} · Effective 12 December 2026</Text>
           {sections.map((item) => (
             <View key={item.title} style={styles.legalSection}>
               <Text style={styles.settingTitle}>{item.title}</Text>
@@ -3476,11 +3511,8 @@ function createStyles(colors: ThemeColors) {
   authWrap: { flex: 1 },
   authContent: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 22, paddingVertical: 36 },
   brandLockup: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
-  brandMark: { width: 58, height: 58 },
-  headerBrandMark: { width: 48, height: 48 },
   eyebrow: { color: colors.lilac, fontSize: 10, fontWeight: '800', letterSpacing: 1.8 },
   brand: { color: colors.text, fontSize: 34, fontWeight: '900', letterSpacing: -1.5, marginTop: 5 },
-  authIntro: { color: colors.muted, fontSize: 15, marginTop: 8, marginBottom: 28 },
   authCard: { backgroundColor: colors.surface, borderRadius: 22, borderWidth: 1, borderColor: colors.border, padding: 18 },
   authTabs: { flexDirection: 'row', backgroundColor: colors.background, borderRadius: 13, padding: 4, marginBottom: 18 },
   authTab: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 10 },
@@ -3492,8 +3524,6 @@ function createStyles(colors: ThemeColors) {
   primaryButton: { backgroundColor: colors.lilac, alignItems: 'center', justifyContent: 'center', borderRadius: 13, paddingVertical: 13, paddingHorizontal: 16, minHeight: 46, marginTop: 14 },
   primaryButtonText: { color: colors.onAccent, fontWeight: '900', fontSize: 13 },
   buttonDisabled: { opacity: 0.55 },
-  sloganRow: { flexDirection: 'row', gap: 12, marginTop: 1, marginBottom: 20 },
-  slogan: { color: colors.coral, fontSize: 11, fontWeight: '800' },
   helper: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 12 },
   disclaimer: { color: colors.muted, fontSize: 10, lineHeight: 16, textAlign: 'center', paddingHorizontal: 12, marginTop: 22 },
   notice: { color: colors.coral, fontSize: 12, lineHeight: 18, marginTop: 12 },
@@ -3736,5 +3766,8 @@ function createStyles(colors: ThemeColors) {
   heatLegendDot: { width: 9, height: 9, borderRadius: 5 },
   heatLegendText: { color: colors.muted, fontSize: 9, fontWeight: '700' },
   mapAttribution: { color: colors.muted, fontSize: 9, lineHeight: 15, marginTop: 9 },
+  mapExpandButton: { alignSelf: 'flex-end', backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 },
+  mapExpandButtonText: { color: colors.text, fontSize: 11, fontWeight: '800' },
+  mapFullscreenHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14 },
   });
 }

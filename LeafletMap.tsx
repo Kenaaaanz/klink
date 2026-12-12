@@ -14,6 +14,7 @@ export default function LeafletMap({
   onFavoriteToggle,
   onSocialLink,
   theme = 'dark',
+  fullScreen = false,
 }: {
   heat: HeatPoint[];
   venues: HeatVenue[];
@@ -24,10 +25,11 @@ export default function LeafletMap({
   onFavoriteToggle?: (kind: 'venue' | 'event', id: number) => void;
   onSocialLink?: (url: string) => void;
   theme?: 'light' | 'dark';
+  fullScreen?: boolean;
 }) {
   const mapBackground = theme === 'light' ? '#F7F4FC' : '#100E17';
   return (
-    <View style={[styles.container, { backgroundColor: mapBackground }]}>
+    <View style={[styles.container, fullScreen && styles.fullScreenContainer, { backgroundColor: mapBackground }]}>
       <WebView
         originWhitelist={['*']}
         source={{ html: createLeafletDocument(heat, venues, { selectable, selectedLocation, theme }) }}
@@ -59,7 +61,7 @@ export default function LeafletMap({
             return;
           }
         }}
-        style={[styles.webView, { backgroundColor: mapBackground }]}
+        style={[styles.webView, fullScreen && styles.fullScreenWebView, { backgroundColor: mapBackground }]}
       />
     </View>
   );
@@ -68,4 +70,6 @@ export default function LeafletMap({
 const styles = StyleSheet.create({
   container: { height: 390, overflow: 'hidden', borderRadius: 18, backgroundColor: '#191623' },
   webView: { backgroundColor: '#191623' },
+  fullScreenContainer: { flex: 1, height: undefined, borderRadius: 0 },
+  fullScreenWebView: { flex: 1 },
 });

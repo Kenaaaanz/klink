@@ -1,6 +1,6 @@
 # Klink!
 
-Klink! is a cross-platform Expo / React Native client backed by a Django REST API. Its slogans are “Click link, Click Klink!”, “Tudunde Wapi??”, and “Tokea!!!”. The app includes age and contact verification gates, privacy-aware location sharing, venue check-ins, events, friend/trusted-crew controls, outings, drink statuses, safety check-ins, Tap Out alerts, and partner offers. No demo records are seeded.
+Klink! is a cross-platform Expo / React Native client backed by a Django REST API. The app includes age and contact verification gates, privacy-aware location sharing, venue check-ins, events, friend/trusted-crew controls, outings, drink statuses, safety check-ins, Tap Out alerts, and partner offers. No demo records are seeded.
 
 ## Requirements
 
@@ -53,14 +53,14 @@ Set `EXPO_PUBLIC_CARTO_API_KEY` in the project-root `.env` to your CARTO API key
 
 Open the app in Expo Go, an emulator, or a simulator. Android emulators use `10.0.2.2` to reach the host computer. The app uses the browser hostname on web and Expo's development-server hostname in Expo Go, so a phone does not send API requests to its own `127.0.0.1`. On a physical phone:
 
-The app supports light and dark appearance, selectable before login or from the Profile page; the choice is saved on the device. Its K! logo is included as transparent PNGs in `assets\klink-logo.png` and `assets\klink-logo-on-dark.png`.
+The app supports light and dark appearance, selectable before login or from the Profile page; the choice is saved on the device. The K! logo PNGs in `assets\klink-logo.png` and `assets\klink-logo-on-dark.png` are reserved for launcher-icon assets and are not displayed in the app interface.
 
 1. Connect the phone and computer to the same Wi-Fi network; turn off VPNs or guest-network isolation while testing.
 2. Start Expo in LAN mode with `npx expo start --lan`. If you set `EXPO_PUBLIC_API_URL`, use your computer's LAN address **and** port, for example `http://192.168.1.25:8000/api` (not `http://127.0.0.1/api`).
 3. Keep Django bound to all interfaces with `python manage.py runserver 0.0.0.0:8000`. Allow inbound TCP port 8000 through the computer's firewall for your private network.
 4. The development `.env.example` allows any host because the computer's LAN address can change. This is only appropriate with `DJANGO_DEBUG=true` on a trusted local network. In production, set `DJANGO_DEBUG=false` and specify exact trusted hostnames/IPs in `DJANGO_ALLOWED_HOSTS`.
 
-The client also adds `:8000` when a configured API URL omits a port and appends `/api` when needed. After changing the API URL or host-detection code, restart Expo with its cache cleared (`npx expo start --clear`) and reload the app. If the error still shows `http://127.0.0.1/api` without `:8000`, the app is displaying an older bundle.
+For local HTTP development, the client adds `:8000` when the API URL omits a port; it does not add a port to HTTPS URLs such as Render's. The client also appends `/api` when needed. After changing the API URL or host-detection code, restart Expo with its cache cleared (`npx expo start --clear`) and reload the app. If the error still shows `http://127.0.0.1/api` without `:8000`, the app is displaying an older bundle.
 
 If running on iOS/Android after changing native permissions or dependencies, rebuild the development client as required by Expo.
 
@@ -70,7 +70,7 @@ The Android application ID is `com.kenanigichaba.klink`. Keep this ID for future
 
 EAS builds run in the cloud, so they do not use the project-root `.env` file. Before building an APK for friends, deploy the Django API at an HTTPS address that their phones can reach, then add these variables to the EAS project's **preview** environment:
 
-- `EXPO_PUBLIC_API_URL`: deployed API URL, for example `https://api.example.com/api`
+- `EXPO_PUBLIC_API_URL`: deployed API URL, for example `https://klink-6rss.onrender.com/api` (HTTPS, no `:8000`)
 - `EXPO_PUBLIC_CARTO_API_KEY`: CARTO map tiles key
 
 These `EXPO_PUBLIC_` values are embedded in the app. The map key is public; never put passwords, Django secrets, or other private credentials in these variables. Until the API is deployed, the app's local-development fallback (`10.0.2.2`) will not work on friends' phones.
@@ -137,7 +137,7 @@ On Render, Django admin styling requires collected static files and WhiteNoise. 
 
 For the Render admin login, `CSRF_TRUSTED_ORIGINS` defaults to `https://klink-6rss.onrender.com`. Set it to the full HTTPS origin (scheme included, no path) if the service uses a different or additional custom domain. Set `DJANGO_DEBUG=false` and a strong private `DJANGO_SECRET_KEY` in Render; secure session and CSRF cookies are enabled automatically when debug is off.
 
-Verification emails are sent by Celery after the account transaction commits. For Render, set `REDIS_URL` to the internal URL of a Render Key Value instance on both the web service and a Background Worker, and start the worker with `cd backend && celery -A config worker --loglevel=info`. Celery reuses `REDIS_URL` as its broker; `CELERY_BROKER_URL` may override it. The web service and worker must deploy the same code. Locally, Celery runs tasks eagerly and emails use Django's configured email backend. SMS delivery is not integrated; production phone verification cannot complete until an SMS provider is configured.
+Transactional emails are sent through Celery after database changes commit. They include fan welcome and 6-digit email-verification messages, establishment application receipts and review outcomes, venue-listing confirmations, and event submission, re-review, approval, and rejection updates. For Render, set `REDIS_URL` to the internal URL of a Render Key Value instance on both the web service and a Background Worker, and start the worker with `cd backend && celery -A config worker --loglevel=info`. Celery reuses `REDIS_URL` as its broker; `CELERY_BROKER_URL` may override it. The web service and worker must deploy the same code. Configure `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, and `DEFAULT_FROM_EMAIL` on the web service and worker. Locally, Celery runs tasks eagerly and emails use Django's configured email backend. SMS delivery is not integrated; production phone verification cannot complete until an SMS provider is configured.
 
 ## Tests
 

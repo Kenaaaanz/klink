@@ -22,7 +22,7 @@ from .models import (
     User,
     Venue,
 )
-from .tasks import send_verification_email
+from .tasks import send_transactional_email
 
 
 class KlinkApiTests(TestCase):
@@ -45,13 +45,30 @@ class KlinkApiTests(TestCase):
     def test_registration_rejects_underage_users(self):
         response = self.client.post("/api/auth/register/", {
             "username": "young", "email": "young@example.test", "phone": "+15551110003",
-            "date_of_birth": (date.today() - timedelta(days=20 * 365)).isoformat(),
+            "date_of_birth": (date.today() - timedelta(days=17 * 365)).isoformat(),
             "password": "StrongPassword123!",
             "terms_accepted": True,
             "privacy_acknowledged": True,
         })
         self.assertEqual(response.status_code, 400)
-        self.assertIn("21 and over", str(response.data))
+        self.assertIn("18 and over", str(response.data))
+
+    def test_registration_accepts_users_who_are_exactly_18(self):
+        today = date.today()
+        try:
+            eighteenth_birthday = date(today.year - 18, today.month, today.day)
+        except ValueError:
+            eighteenth_birthday = date(today.year - 18, 2, 28)
+        response = self.client.post("/api/auth/register/", {
+            "username": "adult18",
+            "email": "adult18@example.test",
+            "phone": "+15551110007",
+            "date_of_birth": eighteenth_birthday.isoformat(),
+            "password": "StrongPassword123!",
+            "terms_accepted": True,
+            "privacy_acknowledged": True,
+        })
+        self.assertEqual(response.status_code, 201, response.data)
 
     def test_registration_requires_terms_and_privacy_acknowledgement(self):
         response = self.client.post("/api/auth/register/", {
@@ -65,8 +82,8 @@ class KlinkApiTests(TestCase):
         self.assertFalse(User.objects.filter(username="no-consent").exists())
 
     @override_settings(DEBUG=False, CELERY_TASK_ALWAYS_EAGER=False)
-    @patch("buddy.views.send_verification_email.apply_async")
-    def test_registration_queues_verification_email_after_commit(self, enqueue_email):
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_registration_queues_welcome_and_verification_emails_after_commit(self, enqueue_email):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post("/api/auth/register/", {
                 "username": "queuedbuddy",
@@ -80,20 +97,37 @@ class KlinkApiTests(TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertTrue(User.objects.filter(username="queuedbuddy").exists())
-        enqueue_email.assert_called_once()
-        self.assertEqual(enqueue_email.call_args.kwargs["expires"], 480)
+        self.assertEqual(enqueue_email.call_count, 2)
+        queued_messages = [
+            call.kwargs["args"][1:] for call in enqueue_email.call_args_list
+        ]
+        self.assertEqual(queued_messages[0][0], "Welcome to Klink!")
+        verification = next(
+            message for message in queued_messages
+            if message[0] == "Your Klink! verification code"
+        )
+        self.assertRegex(verification[1], r"\b\d{6}\b")
+        self.assertEqual(
+            next(
+                call.kwargs["expires"]
+                for call in enqueue_email.call_args_list
+                if call.kwargs["args"][1] == "Your Klink! verification code"
+            ),
+            480,
+        )
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
         DEFAULT_FROM_EMAIL="no-reply@example.test",
     )
-    def test_verification_email_task_sends_message(self):
-        result = send_verification_email.apply(
-            args=("newbuddy@example.test", "123456")
+    def test_transactional_email_task_sends_message(self):
+        result = send_transactional_email.apply(
+            args=("newbuddy@example.test", "Your Klink! verification code", "Code: 123456")
         ).get()
 
         self.assertEqual(result, 1)
         self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].subject, "Your Klink! verification code")
         self.assertIn("123456", mail.outbox[0].body)
 
     def test_favorites_search_follow_and_show_events_from_saved_items(self):
@@ -166,19 +200,25 @@ class KlinkApiTests(TestCase):
         self.assertEqual(dashboard.data["social_links"], artist.social_links)
         self.assertEqual(dashboard.data["venues"][0]["fan_count"], 1)
 
-    def test_artist_and_event_organizer_accounts_use_their_own_sign_in(self):
-        registration = self.client.post("/api/establishment/auth/register/", {
-            "email": "organizer@example.test",
-            "business_name": "Live Nights",
-            "establishment_type": "event",
-            "password": "SecureAndDifferentPass123!",
-            "terms_accepted": True,
-            "privacy_acknowledged": True,
-        }, format="json")
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_artist_and_event_organizer_accounts_use_their_own_sign_in(self, enqueue_email):
+        with self.captureOnCommitCallbacks(execute=True):
+            registration = self.client.post("/api/establishment/auth/register/", {
+                "email": "organizer@example.test",
+                "business_name": "Live Nights",
+                "establishment_type": "event",
+                "password": "SecureAndDifferentPass123!",
+                "terms_accepted": True,
+                "privacy_acknowledged": True,
+            }, format="json")
         self.assertEqual(registration.status_code, 201)
         account = User.objects.get(email="organizer@example.test")
         self.assertEqual(account.account_type, "establishment")
         self.assertEqual(account.establishment.establishment_type, "event")
+        enqueue_email.assert_called_once()
+        self.assertIn("event organizer application", enqueue_email.call_args.kwargs["args"][1])
+        self.assertIn("pending review", enqueue_email.call_args.kwargs["args"][2])
 
         login = self.client.post("/api/establishment/auth/login/", {
             "email": "organizer@example.test",
@@ -204,7 +244,7 @@ class KlinkApiTests(TestCase):
         newcomer = User.objects.get(username="newbuddy")
         self.assertIsNotNone(newcomer.terms_accepted_at)
         self.assertIsNotNone(newcomer.privacy_notice_acknowledged_at)
-        self.assertEqual(newcomer.legal_version, "2026-11-14")
+        self.assertEqual(newcomer.legal_version, "2026-12-12")
         email_code = newcomer.verification_codes.get(channel="email")
         self.assertNotEqual(email_code.code, "000000")
         response = self.client.post("/api/auth/verify/", {
@@ -368,7 +408,8 @@ class KlinkApiTests(TestCase):
         self.assertEqual(len(response.data["heat"]), 1)
         self.assertNotIn("count", response.data["heat"][0])
 
-    def test_establishment_requires_admin_verification_before_publishing(self):
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_establishment_requires_admin_verification_before_publishing(self, enqueue_email):
         missing_consent = self.client.post("/api/establishment/auth/register/", {
             "email": "venue@example.test",
             "business_name": "Test Venue",
@@ -397,12 +438,43 @@ class KlinkApiTests(TestCase):
         self.assertEqual(rejected.status_code, 400)
         Establishment.objects.filter(user=account).update(verification_status="verified")
         account.refresh_from_db()
-        created = self.client.post("/api/establishment/venues/", {
-            "name": "New Bar", "kind": "bar", "neighborhood": "Downtown",
-            "latitude": 47.6158, "longitude": -122.3197,
-        }, format="json")
+        with self.captureOnCommitCallbacks(execute=True):
+            created = self.client.post("/api/establishment/venues/", {
+                "name": "New Bar", "kind": "bar", "neighborhood": "Downtown",
+                "latitude": 47.6158, "longitude": -122.3197,
+            }, format="json")
         self.assertEqual(created.status_code, 201, created.data)
         self.assertTrue(Venue.objects.get(pk=created.data["id"]).is_featured is False)
+        enqueue_email.assert_called_once()
+        self.assertIn("New Bar", enqueue_email.call_args.kwargs["args"][1])
+        self.assertIn("now available", enqueue_email.call_args.kwargs["args"][2])
+
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_establishment_admin_review_change_emails_the_business(self, enqueue_email):
+        owner = User.objects.create_user(
+            username="venueowner", email="owner@example.test", account_type="establishment"
+        )
+        establishment = Establishment.objects.create(
+            user=owner,
+            business_name="Test Venue",
+            establishment_type="bar",
+            contact_email=owner.email,
+        )
+        reviewer = User.objects.create_superuser(
+            username="reviewer", email="reviewer@example.test", password="StrongPassword123!"
+        )
+        request = RequestFactory().post("/admin/buddy/establishment/")
+        request.user = reviewer
+        establishment.verification_status = "verified"
+
+        with self.captureOnCommitCallbacks(execute=True):
+            admin.site._registry[Establishment].save_model(
+                request, establishment, form=None, change=True
+            )
+
+        enqueue_email.assert_called_once()
+        self.assertIn("verified", enqueue_email.call_args.kwargs["args"][1].lower())
+        self.assertIn("publish venues or events", enqueue_email.call_args.kwargs["args"][2])
 
     def test_live_checkin_is_reflected_per_venue_on_establishment_dashboard(self):
         business_user = User.objects.create_user(
@@ -778,7 +850,8 @@ class EventWorkflowTests(TestCase):
             "ends_at": (timezone.now() + timedelta(days=2, hours=4)).isoformat(),
         }
 
-    def test_event_requires_verified_owner_and_admin_approval_before_search(self):
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_event_requires_verified_owner_and_admin_approval_before_search(self, enqueue_email):
         rejected = self.client.post(
             "/api/establishment/events/", self.event_data, format="json"
         )
@@ -786,9 +859,10 @@ class EventWorkflowTests(TestCase):
 
         self.establishment.verification_status = "verified"
         self.establishment.save(update_fields=["verification_status"])
-        created = self.client.post(
-            "/api/establishment/events/", self.event_data, format="json"
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            created = self.client.post(
+                "/api/establishment/events/", self.event_data, format="json"
+            )
         self.assertEqual(created.status_code, 201, created.data)
         event = Event.objects.get(pk=created.data["id"])
         self.assertEqual(event.approval_status, "pending")
@@ -817,11 +891,16 @@ class EventWorkflowTests(TestCase):
         request.user = superadmin
         event_admin = admin.site._registry[Event]
         self.assertTrue(event_admin.has_change_permission(request))
-        with patch.object(event_admin, "message_user"):
-            event_admin.approve_selected(request, Event.objects.filter(pk=event.pk))
+        with self.captureOnCommitCallbacks(execute=True):
+            with patch.object(event_admin, "message_user"):
+                event_admin.approve_selected(request, Event.objects.filter(pk=event.pk))
         event.refresh_from_db()
         self.assertEqual(event.approval_status, "approved")
         self.assertEqual(event.reviewed_by, superadmin)
+        self.assertEqual(enqueue_email.call_count, 2)
+        subjects = [call.kwargs["args"][1] for call in enqueue_email.call_args_list]
+        self.assertTrue(any("We received your Klink! event" in subject for subject in subjects))
+        self.assertTrue(any("Your Klink! event review" in subject for subject in subjects))
 
         searchable = self.client.get("/api/events/?q=Klink")
         self.assertEqual(searchable.status_code, 200)
@@ -856,13 +935,41 @@ class EventWorkflowTests(TestCase):
             {"event_view", "ticket_click"},
         )
 
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_rejecting_event_emails_organizer(self, enqueue_email):
+        event = Event.objects.create(
+            establishment=self.establishment,
+            venue=self.venue,
+            title="Pending event",
+            poster_url="https://example.test/poster.png",
+            ticket_url="https://tickets.example.test/pending-event",
+            starts_at=timezone.now() + timedelta(days=2),
+            ends_at=timezone.now() + timedelta(days=2, hours=3),
+        )
+        reviewer = User.objects.create_superuser(
+            username="reviewer", email="reviewer@example.test", password="StrongPassword123!"
+        )
+        request = RequestFactory().post("/admin/buddy/event/")
+        request.user = reviewer
+        event_admin = admin.site._registry[Event]
+
+        with self.captureOnCommitCallbacks(execute=True):
+            with patch.object(event_admin, "message_user"):
+                event_admin.reject_selected(request, Event.objects.filter(pk=event.pk))
+
+        event.refresh_from_db()
+        self.assertEqual(event.approval_status, "rejected")
+        enqueue_email.assert_called_once()
+        self.assertIn("not approved", enqueue_email.call_args.kwargs["args"][2])
+
     def test_user_can_mark_and_unmark_an_approved_event_on_the_calendar(self):
         self.client.force_authenticate(self.owner)
-        created = self.client.post(
-            "/api/establishment/events/",
-            self.event_data,
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            created = self.client.post(
+                "/api/establishment/events/",
+                self.event_data,
+                format="json",
+            )
         self.assertEqual(created.status_code, 400)
         self.establishment.verification_status = "verified"
         self.establishment.save(update_fields=["verification_status"])
@@ -922,27 +1029,31 @@ class EventWorkflowTests(TestCase):
         self.assertEqual(mapped_event["latitude"], -1.3001)
         self.assertEqual(mapped_event["longitude"], 36.8002)
 
-    def test_owner_can_edit_event_details_and_poster_and_changes_require_approval(self):
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_owner_can_edit_event_details_and_poster_and_changes_require_approval(self, enqueue_email):
         self.establishment.verification_status = "verified"
         self.establishment.save(update_fields=["verification_status"])
-        created = self.client.post(
-            "/api/establishment/events/",
-            self.event_data,
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            created = self.client.post(
+                "/api/establishment/events/",
+                self.event_data,
+                format="json",
+            )
         self.assertEqual(created.status_code, 201, created.data)
         event = Event.objects.get(pk=created.data["id"])
         event.approval_status = "approved"
         event.save(update_fields=["approval_status"])
 
-        updated = self.client.patch(
-            f"/api/establishment/events/{event.pk}/",
-            {
-                "title": "Updated Klink Live Session",
-                "poster_url": "https://example.test/updated-poster.png",
-            },
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            updated = self.client.patch(
+                f"/api/establishment/events/{event.pk}/",
+                {
+                    "title": "Updated Klink Live Session",
+                    "poster_url": "https://example.test/updated-poster.png",
+                },
+                format="json",
+            )
         self.assertEqual(updated.status_code, 200, updated.data)
         event.refresh_from_db()
         self.assertEqual(event.title, "Updated Klink Live Session")
@@ -950,6 +1061,8 @@ class EventWorkflowTests(TestCase):
         self.assertEqual(event.approval_status, "pending")
         self.assertIsNone(event.reviewed_at)
         self.assertIsNone(event.reviewed_by)
+        self.assertEqual(enqueue_email.call_count, 2)
+        self.assertIn("awaiting review", enqueue_email.call_args_list[1].kwargs["args"][1])
 
         foreign_owner = User.objects.create_user(
             username="foreignorganizer",

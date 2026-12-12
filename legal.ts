@@ -1,9 +1,9 @@
-export const LEGAL_DOCUMENT_VERSION = '2026-11-14';
+export const LEGAL_DOCUMENT_VERSION = '2026-12-12';
 
 export const termsSections = [
   {
     title: 'Who may use Klink!',
-    body: 'Klink! is an adults-only social and venue-discovery service operated by Winda Africa Homes. Personal user accounts are for people aged 21 and over. An establishment account must be controlled by a representative authorised to act for that establishment. You must provide accurate account information, keep your password secure, and use only accounts you are authorised to access.',
+    body: 'Klink! is an adults-only social and venue-discovery service operated by Winda Africa Homes. Personal user accounts are for people aged 18 and over. An establishment account must be controlled by a representative authorised to act for that establishment. You must provide accurate account information, keep your password secure, and use only accounts you are authorised to access.',
   },
   {
     title: 'Responsible use and Kenyan law',
@@ -58,7 +58,7 @@ export const privacySections = [
   },
   {
     title: 'Children and changes',
-    body: 'Klink! is intended only for people aged 21 and over and is not designed for children. We do not knowingly invite children to register. If you believe a child has provided personal data, contact us. We may update this notice; the version and effective date are shown in the app. Material changes will be brought to your attention and renewed consent will be requested when required.',
+    body: 'Klink! is intended only for people aged 18 and over and is not designed for children. We do not knowingly invite children to register. If you believe a child has provided personal data, contact us. We may update this notice; the version and effective date are shown in the app. Material changes will be brought to your attention and renewed consent will be requested when required.',
   },
   {
     title: 'Important notice',

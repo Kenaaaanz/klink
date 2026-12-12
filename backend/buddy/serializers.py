@@ -9,12 +9,12 @@ from django.utils import timezone
 from .models import Event, Establishment, LocationPin, Outing, SafetyAlert, User, Venue
 
 
-LEGAL_DOCUMENT_VERSION = "2026-11-14"
+LEGAL_DOCUMENT_VERSION = "2026-12-12"
 
 
-def is_21_or_older(birth_date):
+def is_18_or_older(birth_date):
     today = date.today()
-    return (today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))) >= 21
+    return (today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))) >= 18
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -27,8 +27,8 @@ class RegisterSerializer(serializers.Serializer):
     privacy_acknowledged = serializers.BooleanField(write_only=True)
 
     def validate_date_of_birth(self, value):
-        if not is_21_or_older(value):
-            raise serializers.ValidationError("Klink! is for adults 21 and over.")
+        if not is_18_or_older(value):
+            raise serializers.ValidationError("Klink! is for adults 18 and over.")
         return value
 
     def validate_phone(self, value):

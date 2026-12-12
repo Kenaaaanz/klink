@@ -43,7 +43,7 @@ from .models import (
     VoucherClaim,
     WebSocketTicket,
 )
-from .tasks import send_verification_email
+from .tasks import queue_transactional_email
 from .serializers import (
     LocationPinSerializer,
     OutingSerializer,
@@ -323,6 +323,16 @@ class RegisterView(APIView):
             privacy_notice_acknowledged_at=accepted_at,
             legal_version=LEGAL_DOCUMENT_VERSION,
         )
+        queue_transactional_email(
+            user.email,
+            "Welcome to Klink!",
+            (
+                f"Hi {user.username},\n\n"
+                "Welcome to Klink! Your account is almost ready. Verify your email "
+                "and phone in the app to finish setting it up.\n\n"
+                "If you did not create this account, you can ignore this email."
+            ),
+        )
         for channel in ("email", "phone"):
             code = "000000" if settings.DEBUG else f"{secrets.randbelow(1_000_000):06d}"
             VerificationCode.objects.create(
@@ -332,14 +342,11 @@ class RegisterView(APIView):
                 expires_at=timezone.now() + timedelta(minutes=10),
             )
             if channel == "email":
-                transaction.on_commit(
-                    lambda email=user.email, verification_code=code: (
-                        send_verification_email.apply_async(
-                            args=(email, verification_code),
-                            expires=480,
-                            retry=False,
-                        )
-                    )
+                queue_transactional_email(
+                    user.email,
+                    "Your Klink! verification code",
+                    f"Your Klink! verification code is {code}. It expires in 10 minutes.",
+                    expires=480,
                 )
             elif settings.DEBUG:
                 print(f"Klink! development SMS for {user.phone}: {code}")
@@ -897,6 +904,18 @@ class EstablishmentRegisterView(APIView):
             contact_phone=str(request.data.get("contact_phone", ""))[:32],
             website=str(request.data.get("website", ""))[:200],
         )
+        account_label = establishment.get_establishment_type_display().lower()
+        queue_transactional_email(
+            establishment.contact_email,
+            f"We received your Klink! {account_label} application",
+            (
+                f"Hi {establishment.business_name},\n\n"
+                f"We received your {account_label} account application. It is now "
+                "pending review by the Klink! team. We will email you when its "
+                "review status changes.\n\n"
+                "You can sign in to check your account status in the app."
+            ),
+        )
         token, _ = Token.objects.get_or_create(user=user)
         record_engagement(user, "login")
         return Response({
@@ -963,6 +982,16 @@ class EstablishmentDashboardView(APIView):
         serializer = EstablishmentVenueSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         venue = serializer.save(establishment=establishment)
+        queue_transactional_email(
+            establishment.contact_email,
+            f"Your venue {venue.name} is listed on Klink!",
+            (
+                f"Hi {establishment.business_name},\n\n"
+                f"{venue.name} in {venue.neighborhood} has been added to Klink! "
+                "and is now available in the app.\n\n"
+                "You can manage this listing from your establishment dashboard."
+            ),
+        )
         notify_app("venues_updated")
         return Response(EstablishmentVenueSerializer(venue).data, status=status.HTTP_201_CREATED)
 
@@ -1001,6 +1030,16 @@ class EstablishmentEventsView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         event = serializer.save(establishment=establishment)
+        queue_transactional_email(
+            establishment.contact_email,
+            f"We received your Klink! event: {event.title}",
+            (
+                f"Hi {establishment.business_name},\n\n"
+                f"We received “{event.title}” at {event.venue.name}. It is pending "
+                "review and will appear publicly in Klink! after approval. We will "
+                "email you when its review status changes."
+            ),
+        )
         return Response(
             EventSerializer(event).data,
             status=status.HTTP_201_CREATED,
@@ -1032,6 +1071,15 @@ class EstablishmentEventDetailView(APIView):
                 approval_status="pending",
                 reviewed_at=None,
                 reviewed_by=None,
+            )
+            queue_transactional_email(
+                establishment.contact_email,
+                f"Your updated Klink! event is awaiting review: {event.title}",
+                (
+                    f"Hi {establishment.business_name},\n\n"
+                    f"We received your updates to “{event.title}”. The event is pending "
+                    "review again and will appear publicly in Klink! after approval."
+                ),
             )
         else:
             event = serializer.save()
