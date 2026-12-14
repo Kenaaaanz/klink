@@ -68,7 +68,8 @@ class VenueSerializer(serializers.ModelSerializer):
     class Meta:
         model = Venue
         fields = [
-            "id", "name", "kind", "neighborhood", "address", "description", "image_url", "media_urls", "vibe",
+            "id", "name", "kind", "neighborhood", "address", "description", "image_url", "media_urls",
+            "opening_hours", "reservation_url", "amenities", "vibe",
             "crowd_level", "trending_drink", "latitude", "longitude", "is_partner",
             "partner_offer", "is_featured", "event_starts_at", "event_ends_at", "fan_count",
         ]
@@ -81,7 +82,8 @@ class EstablishmentVenueSerializer(serializers.ModelSerializer):
     class Meta:
         model = Venue
         fields = [
-            "id", "name", "kind", "neighborhood", "address", "description", "image_url", "media_urls", "vibe",
+            "id", "name", "kind", "neighborhood", "address", "description", "image_url", "media_urls",
+            "opening_hours", "reservation_url", "amenities", "vibe",
             "crowd_level", "trending_drink", "latitude", "longitude", "geofence_radius_m",
             "is_active", "is_featured", "is_partner", "partner_offer",
             "event_starts_at", "event_ends_at", "live_checkins", "fan_count",
@@ -89,6 +91,12 @@ class EstablishmentVenueSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "is_partner", "live_checkins"]
 
     def validate(self, attrs):
+        amenities = attrs.get("amenities", getattr(self.instance, "amenities", []))
+        if not isinstance(amenities, list) or len(amenities) > 30:
+            raise serializers.ValidationError({"amenities": "Provide up to 30 venue amenities."})
+        if any(not isinstance(item, str) or not item.strip() or len(item) > 80 for item in amenities):
+            raise serializers.ValidationError({"amenities": "Each amenity must be 1 to 80 characters."})
+        attrs["amenities"] = [item.strip() for item in amenities]
         latitude = attrs.get("latitude", getattr(self.instance, "latitude", None))
         longitude = attrs.get("longitude", getattr(self.instance, "longitude", None))
         if (latitude is None) != (longitude is None):
@@ -184,7 +192,7 @@ class EstablishmentProfileSerializer(serializers.ModelSerializer):
         model = Establishment
         fields = [
             "business_name", "establishment_type", "contact_email", "contact_phone",
-            "website", "logo_url", "social_links",
+            "website", "logo_url", "social_links", "artist_bio", "genres",
         ]
         read_only_fields = ["establishment_type", "contact_email"]
 
@@ -203,6 +211,13 @@ class EstablishmentProfileSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError({name: "Enter a valid http or https URL."})
                 cleaned[name] = url
         return cleaned
+
+    def validate_genres(self, value):
+        if not isinstance(value, list) or len(value) > 20:
+            raise serializers.ValidationError("Provide up to 20 genres or performance styles.")
+        if any(not isinstance(item, str) or not item.strip() or len(item) > 60 for item in value):
+            raise serializers.ValidationError("Each genre or style must be 1 to 60 characters.")
+        return [item.strip() for item in value]
 
 
 class LocationPinSerializer(serializers.ModelSerializer):

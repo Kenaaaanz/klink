@@ -7,9 +7,23 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
+
+
+def env_bool(name, default):
+    value = os.getenv(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"false", "0", "no", "off"}:
+        return False
+    raise RuntimeError(f"{name} must be true or false.")
+
+
 DB_ENGINE = os.getenv("DB_ENGINE", "sqlite").lower()
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "local-dev-only-change-before-deploy")
-DEBUG = os.getenv("DJANGO_DEBUG", "true").lower() == "true"
+DEBUG = env_bool("DJANGO_DEBUG", True)
 if not DEBUG and SECRET_KEY in {
     "local-dev-only-change-before-deploy",
     "replace-this-before-deploying",
@@ -93,7 +107,7 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_BROKER_CONNECTION_TIMEOUT = 3
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
-CELERY_TASK_DEFAULT_EXPIRES = 480
+CELERY_TASK_DEFAULT_EXPIRES = 86_400
 CHANNEL_LAYERS = {
     "default": (
         {
@@ -168,14 +182,29 @@ CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME", default="")
 CLOUDINARY_API_KEY = os.getenv("CLOUDINARY_API_KEY", default="")
 CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET", default="")
 
-EMAIL_HOST = os.getenv("EMAIL_HOST", "")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
+try:
+    EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+except ValueError as exc:
+    raise RuntimeError("EMAIL_PORT must be a valid TCP port number.") from exc
+if not 1 <= EMAIL_PORT <= 65535:
+    raise RuntimeError("EMAIL_PORT must be between 1 and 65535.")
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "true").lower() == "true"
-EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "false").lower() == "true"
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", EMAIL_PORT == 587)
+EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", EMAIL_PORT == 465)
+try:
+    EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
+except ValueError as exc:
+    raise RuntimeError("EMAIL_TIMEOUT must be a positive number of seconds.") from exc
+if EMAIL_TIMEOUT < 1:
+    raise RuntimeError("EMAIL_TIMEOUT must be a positive number of seconds.")
 if EMAIL_USE_TLS and EMAIL_USE_SSL:
     raise RuntimeError("Set only one of EMAIL_USE_TLS or EMAIL_USE_SSL to true.")
+if (EMAIL_HOST_USER or EMAIL_HOST_PASSWORD) and not EMAIL_HOST:
+    raise RuntimeError("Set EMAIL_HOST when configuring SMTP credentials.")
+if bool(EMAIL_HOST_USER) != bool(EMAIL_HOST_PASSWORD):
+    raise RuntimeError("Set both EMAIL_HOST_USER and EMAIL_HOST_PASSWORD for SMTP authentication.")
 if not DEBUG and not all((EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD)):
     raise RuntimeError(
         "Set EMAIL_HOST, EMAIL_HOST_USER, and EMAIL_HOST_PASSWORD for production email delivery."
@@ -185,8 +214,10 @@ EMAIL_BACKEND = (
     if EMAIL_HOST
     else "django.core.mail.backends.console.EmailBackend"
 )
-DEFAULT_FROM_EMAIL = os.getenv(
-    "DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "no-reply@klink.local"
+DEFAULT_FROM_EMAIL = (
+    os.getenv("DEFAULT_FROM_EMAIL", "").strip()
+    or EMAIL_HOST_USER
+    or "no-reply@klink.local"
 )
 
 UNFOLD = {

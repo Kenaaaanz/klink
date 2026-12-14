@@ -249,12 +249,10 @@ def night_out_story_data(owner, viewer):
     return list(
         NightOutPhoto.objects.filter(
             user=owner,
-            outing__is_active=True,
-            outing__ends_at__gt=timezone.now(),
-            outing__members=owner,
+            created_at__gte=timezone.now() - timedelta(hours=24),
         )
         .order_by("created_at", "pk")
-        .values("id", "image_url", "created_at")
+        .values("id", "image_url", "created_at", "use_for_discover")
     )
 
 
@@ -346,7 +344,7 @@ class RegisterView(APIView):
                     user.email,
                     "Your Klink! verification code",
                     f"Your Klink! verification code is {code}. It expires in 10 minutes.",
-                    expires=480,
+                    expires=600,
                 )
             elif settings.DEBUG:
                 print(f"Klink! development SMS for {user.phone}: {code}")
@@ -385,6 +383,44 @@ class VerifyView(APIView):
         setattr(user, f"{channel}_verified", True)
         user.save(update_fields=[f"{channel}_verified"])
         return Response({"verified": True, "fully_verified": user.is_fully_verified})
+
+
+class ResendVerificationEmailView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    @transaction.atomic
+    def post(self, request):
+        email = serializers.EmailField().run_validation(request.data.get("email", ""))
+        user = User.objects.filter(email__iexact=email, email_verified=False).first()
+        if user:
+            now = timezone.now()
+            latest = user.verification_codes.filter(
+                channel="email",
+                consumed_at__isnull=True,
+            ).order_by("-created_at").first()
+            if not latest or latest.created_at <= now - timedelta(minutes=1):
+                user.verification_codes.filter(
+                    channel="email",
+                    consumed_at__isnull=True,
+                ).update(consumed_at=now)
+                code = "000000" if settings.DEBUG else f"{secrets.randbelow(1_000_000):06d}"
+                VerificationCode.objects.create(
+                    user=user,
+                    channel="email",
+                    code=VerificationCode.hash_code(user.pk, "email", code),
+                    expires_at=now + timedelta(minutes=10),
+                )
+                queue_transactional_email(
+                    user.email,
+                    "Your Klink! verification code",
+                    f"Your Klink! verification code is {code}. It expires in 10 minutes.",
+                    expires=600,
+                )
+        return Response(
+            {"detail": "If that account can receive a new verification email, a code has been sent."},
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class LoginView(APIView):
@@ -548,6 +584,14 @@ class DiscoveryCardsView(APIView):
                 "venue_name": candidate_pin.venue.name if candidate_pin.venue_id else None,
                 "distance_km": round(distance_km * 2) / 2,
                 "stories": night_out_story_data(candidate, user),
+                "discover_photos": list(
+                    candidate.night_out_photos.filter(
+                        created_at__gte=timezone.now() - timedelta(hours=24),
+                        use_for_discover=True,
+                    )
+                    .order_by("created_at", "pk")
+                    .values_list("image_url", flat=True)
+                ),
             })
         cards.sort(key=lambda card: card["distance_km"])
         return Response(cards[:50])
@@ -968,6 +1012,8 @@ class EstablishmentDashboardView(APIView):
             "verification_status": establishment.verification_status,
             "logo_url": establishment.logo_url,
             "social_links": establishment.social_links,
+            "artist_bio": establishment.artist_bio,
+            "genres": establishment.genres,
             "fan_count": establishment.favorites.count(),
             "venues": EstablishmentVenueSerializer(venues, many=True).data,
             "events": EventSerializer(establishment.events.select_related("venue"), many=True).data,
@@ -1646,31 +1692,63 @@ class NightOutPhotosView(APIView):
 
     def post(self, request):
         user_account_required(request)
-        try:
-            outing_id = int(request.data.get("outing_id"))
-        except (TypeError, ValueError):
-            raise ValidationError({"outing_id": "Choose an active Night Out."})
-        outing = get_object_or_404(
-            Outing.objects.filter(
-                is_active=True,
-                ends_at__gt=timezone.now(),
-                members=request.user,
-            ),
-            pk=outing_id,
-        )
+        outing_id = request.data.get("outing_id")
+        outing = None
+        if outing_id not in (None, ""):
+            try:
+                outing_id = int(outing_id)
+            except (TypeError, ValueError):
+                raise ValidationError({"outing_id": "Choose an active Night Out."})
+            outing = get_object_or_404(
+                Outing.objects.filter(
+                    is_active=True,
+                    ends_at__gt=timezone.now(),
+                    members=request.user,
+                ),
+                pk=outing_id,
+            )
         image_url = serializers.URLField().run_validation(request.data.get("image_url"))
         if not image_url.startswith("https://"):
             raise ValidationError({"image_url": "Photo URLs must use HTTPS."})
+        use_for_discover = request.data.get("use_for_discover", False)
+        if not isinstance(use_for_discover, bool):
+            raise ValidationError({"use_for_discover": "This field must be true or false."})
         photo = NightOutPhoto.objects.create(
             user=request.user,
             outing=outing,
             image_url=image_url,
+            use_for_discover=use_for_discover,
         )
         notify_app("night_out_updated")
         return Response(
-            {"id": photo.pk, "image_url": photo.image_url, "created_at": photo.created_at},
+            {
+                "id": photo.pk,
+                "image_url": photo.image_url,
+                "created_at": photo.created_at,
+                "use_for_discover": photo.use_for_discover,
+            },
             status=status.HTTP_201_CREATED,
         )
+
+    def patch(self, request):
+        user_account_required(request)
+        try:
+            photo_id = int(request.data.get("photo_id"))
+        except (TypeError, ValueError):
+            raise ValidationError({"photo_id": "A valid photo ID is required."})
+        use_for_discover = request.data.get("use_for_discover")
+        if not isinstance(use_for_discover, bool):
+            raise ValidationError({"use_for_discover": "This field must be true or false."})
+        photo = get_object_or_404(NightOutPhoto, pk=photo_id, user=request.user)
+        photo.use_for_discover = use_for_discover
+        photo.save(update_fields=["use_for_discover"])
+        notify_app("night_out_updated")
+        return Response({
+            "id": photo.pk,
+            "image_url": photo.image_url,
+            "created_at": photo.created_at,
+            "use_for_discover": photo.use_for_discover,
+        })
 
 
 class EstablishmentProfileView(APIView):
@@ -1906,7 +1984,6 @@ class OutingViewSet(viewsets.ModelViewSet):
             return Response({"detail": "Only the host can end this outing."}, status=status.HTTP_403_FORBIDDEN)
         outing.is_active = False
         outing.save(update_fields=["is_active"])
-        outing.photos.all().delete()
         notify_app("night_out_updated")
         return Response(status=status.HTTP_204_NO_CONTENT)
 

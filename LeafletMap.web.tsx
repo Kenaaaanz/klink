@@ -8,6 +8,7 @@ export default function LeafletMap({
   venues,
   selectable = false,
   selectedLocation = null,
+  focusLocation = null,
   onLocationSelected,
   onTicketClick,
   onFavoriteToggle,
@@ -19,6 +20,7 @@ export default function LeafletMap({
   venues: HeatVenue[];
   selectable?: boolean;
   selectedLocation?: MapLocation | null;
+  focusLocation?: MapLocation | null;
   onLocationSelected?: (location: MapLocation) => void;
   onTicketClick?: (eventId: number) => void;
   onFavoriteToggle?: (kind: 'venue' | 'event', id: number) => void;
@@ -57,7 +59,7 @@ export default function LeafletMap({
       <iframe
         title="Klink! venue and event map"
         ref={frameRef}
-        srcDoc={createLeafletDocument(heat, venues, { selectable, selectedLocation, theme })}
+        srcDoc={createLeafletDocument(heat, venues, { selectable, selectedLocation, focusLocation, theme })}
         style={styles.frame}
         sandbox="allow-scripts allow-same-origin"
       />

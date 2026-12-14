@@ -1,8 +1,10 @@
 from datetime import date, timedelta
+from io import StringIO
 from unittest.mock import patch
 
 from django.contrib import admin
 from django.core import mail
+from django.core.management import call_command
 from django.test import RequestFactory
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -113,8 +115,70 @@ class KlinkApiTests(TestCase):
                 for call in enqueue_email.call_args_list
                 if call.kwargs["args"][1] == "Your Klink! verification code"
             ),
-            480,
+            600,
         )
+
+    @override_settings(DEBUG=False, CELERY_TASK_ALWAYS_EAGER=False)
+    @patch("buddy.tasks.send_transactional_email.apply_async")
+    def test_resend_verification_email_queues_a_fresh_code(self, enqueue_email):
+        registration = self.client.post("/api/auth/register/", {
+            "username": "resendbuddy",
+            "email": "resendbuddy@example.test",
+            "phone": "+15551110008",
+            "date_of_birth": "1994-01-01",
+            "password": "Str0ng!R3dWine123",
+            "terms_accepted": True,
+            "privacy_acknowledged": True,
+        }, format="json")
+        self.assertEqual(registration.status_code, 201)
+        user = User.objects.get(username="resendbuddy")
+        previous_code = user.verification_codes.get(channel="email")
+        user.verification_codes.filter(pk=previous_code.pk).update(
+            created_at=timezone.now() - timedelta(minutes=2)
+        )
+        enqueue_email.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                "/api/auth/resend-verification-email/",
+                {"email": user.email},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(enqueue_email.call_count, 1)
+        previous_code.refresh_from_db()
+        self.assertIsNotNone(previous_code.consumed_at)
+        self.assertEqual(
+            enqueue_email.call_args.kwargs["expires"],
+            600,
+        )
+        code = enqueue_email.call_args.kwargs["args"][2].split(" is ", 1)[1].split(".", 1)[0]
+        verification = user.verification_codes.filter(
+            channel="email",
+            consumed_at__isnull=True,
+        ).latest("created_at")
+        self.assertTrue(verification.is_valid(code))
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="no-reply@example.test",
+    )
+    @patch("buddy.tasks.send_mail", return_value=0)
+    def test_transactional_email_task_fails_when_backend_did_not_accept_email(self, send):
+        with self.assertRaises(RuntimeError):
+            send_transactional_email.apply(
+                args=("newbuddy@example.test", "Test email", "Test body")
+            ).get()
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+        DEFAULT_FROM_EMAIL="no-reply@example.test",
+    )
+    def test_test_email_management_command_sends_through_configured_backend(self):
+        output = StringIO()
+        call_command("test_email", "recipient@example.test", stdout=output)
+        self.assertIn("accepted the test message", output.getvalue())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["recipient@example.test"])
 
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
@@ -442,9 +506,14 @@ class KlinkApiTests(TestCase):
             created = self.client.post("/api/establishment/venues/", {
                 "name": "New Bar", "kind": "bar", "neighborhood": "Downtown",
                 "latitude": 47.6158, "longitude": -122.3197,
+                "opening_hours": "Daily 4pm–late",
+                "reservation_url": "https://example.test/reserve",
+                "amenities": ["Outdoor seating", "Parking"],
             }, format="json")
         self.assertEqual(created.status_code, 201, created.data)
         self.assertTrue(Venue.objects.get(pk=created.data["id"]).is_featured is False)
+        self.assertEqual(created.data["opening_hours"], "Daily 4pm–late")
+        self.assertEqual(created.data["amenities"], ["Outdoor seating", "Parking"])
         enqueue_email.assert_called_once()
         self.assertIn("New Bar", enqueue_email.call_args.kwargs["args"][1])
         self.assertIn("now available", enqueue_email.call_args.kwargs["args"][2])
@@ -538,6 +607,27 @@ class KlinkApiTests(TestCase):
         self.assertEqual(self.user.preferences, ["Afrobeats", "Concerts"])
         self.assertEqual(self.user.profile_photo_url, "https://res.cloudinary.com/demo/image/upload/amina.jpg")
 
+    def test_artist_profile_has_bio_and_genre_fields(self):
+        artist_user = User.objects.create_user(
+            username="artist-account",
+            email="artist@example.test",
+            account_type="establishment",
+        )
+        Establishment.objects.create(
+            user=artist_user,
+            business_name="The Artist",
+            establishment_type="artist",
+            contact_email=artist_user.email,
+        )
+        self.client.force_authenticate(artist_user)
+        response = self.client.patch("/api/establishment/profile/", {
+            "artist_bio": "Live performer and songwriter.",
+            "genres": ["Afrobeats", "Amapiano"],
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["artist_bio"], "Live performer and songwriter.")
+        self.assertEqual(response.data["genres"], ["Afrobeats", "Amapiano"])
+
     def test_mutual_crew_profile_includes_visible_location_and_photos(self):
         from .models import UserPhoto
 
@@ -581,7 +671,7 @@ class KlinkApiTests(TestCase):
         self.assertEqual(profile.status_code, 200)
         self.assertEqual(profile.data["photos"][0]["image_url"], created.data["image_url"])
 
-    def test_night_out_photos_are_visible_to_crew_and_expire_with_the_outing(self):
+    def test_night_out_photos_are_visible_to_crew_and_expire_after_24_hours(self):
         outing = Outing.objects.create(
             host=self.user,
             title="Tonight with friends",
@@ -621,9 +711,15 @@ class KlinkApiTests(TestCase):
         self.client.force_authenticate(self.friend)
         ended = self.client.get(f"/api/night-out-photos/?user_id={self.user.pk}")
         self.assertEqual(ended.status_code, 200)
-        self.assertEqual(ended.data, [])
+        self.assertEqual([photo["id"] for photo in ended.data], [created.data["id"]])
 
-    def test_nearby_discovery_users_can_view_active_photos_but_blocked_users_cannot(self):
+        NightOutPhoto.objects.filter(pk=created.data["id"]).update(
+            created_at=timezone.now() - timedelta(hours=25)
+        )
+        expired = self.client.get(f"/api/night-out-photos/?user_id={self.user.pk}")
+        self.assertEqual(expired.data, [])
+
+    def test_photos_can_be_posted_without_night_out_and_added_to_discover(self):
         from .models import DiscoveryBlock
 
         self.user.open_to_meet = True
@@ -649,26 +745,35 @@ class KlinkApiTests(TestCase):
             longitude=owner_pin.longitude,
             expires_at=timezone.now() + timedelta(hours=1),
         )
-        outing = Outing.objects.create(
-            host=self.user,
-            title="Nearby Night Out",
-            ends_at=timezone.now() + timedelta(hours=2),
-        )
-        outing.members.add(self.user)
         posted = self.client.post(
             "/api/night-out-photos/",
             {
-                "outing_id": outing.pk,
                 "image_url": "https://res.cloudinary.com/demo/image/upload/discover.jpg",
+                "use_for_discover": True,
             },
             format="json",
         )
         self.assertEqual(posted.status_code, 201, posted.data)
+        self.assertIsNone(NightOutPhoto.objects.get(pk=posted.data["id"]).outing)
+        self.assertTrue(posted.data["use_for_discover"])
 
         self.client.force_authenticate(discoverer)
         stories = self.client.get(f"/api/night-out-photos/?user_id={self.user.pk}")
         self.assertEqual(stories.status_code, 200)
         self.assertEqual(len(stories.data), 1)
+        self.client.force_authenticate(self.user)
+        toggled = self.client.patch("/api/night-out-photos/", {
+            "photo_id": posted.data["id"],
+            "use_for_discover": False,
+        }, format="json")
+        self.assertEqual(toggled.status_code, 200, toggled.data)
+        self.assertFalse(toggled.data["use_for_discover"])
+
+        self.client.force_authenticate(discoverer)
+        cards = self.client.get("/api/discovery/cards/")
+        self.assertEqual(cards.status_code, 200, cards.data)
+        owner_card = next(card for card in cards.data if card["user_id"] == self.user.pk)
+        self.assertEqual(owner_card["discover_photos"], [])
 
         DiscoveryBlock.objects.create(blocker=discoverer, blocked=self.user)
         denied = self.client.get(f"/api/night-out-photos/?user_id={self.user.pk}")

@@ -40,6 +40,7 @@ export function createLeafletDocument(
   options: {
     selectable?: boolean;
     selectedLocation?: MapLocation | null;
+    focusLocation?: MapLocation | null;
     theme?: 'light' | 'dark';
   } = {},
 ) {
@@ -51,6 +52,7 @@ export function createLeafletDocument(
   const venueData = safeJson(venues);
   const selectable = safeJson(options.selectable === true);
   const selectedLocation = safeJson(options.selectedLocation ?? null);
+  const focusLocation = safeJson(options.focusLocation ?? null);
   const cartoApiKey = process.env.EXPO_PUBLIC_CARTO_API_KEY?.trim() ?? '';
   const cartoTileUrl = safeJson(
     `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(cartoApiKey)}`,
@@ -104,19 +106,13 @@ html,body,#map{height:100%;margin:0;background:var(--map-bg)}
 .popup-button{width:100%;border:0;border-radius:9px;padding:9px;background:var(--map-accent);color:var(--map-surface);font-weight:800;margin-top:8px}
 .legend,.picker{font:11px system-ui;color:var(--map-text);background:var(--map-surface);border:1px solid var(--map-border);border-radius:11px;padding:8px 10px}
 .legend strong{display:block;margin-bottom:3px}.picker{padding:8px 10px}
-.place-search{width:min(270px,calc(100vw - 90px));font:12px system-ui;color:var(--map-text);background:var(--map-surface);border:1px solid var(--map-border);border-radius:11px;padding:8px}
-.place-search input{box-sizing:border-box;width:100%;border:1px solid var(--map-border);border-radius:7px;background:var(--map-input);color:var(--map-text);padding:9px;font:12px system-ui}
-.place-search input::placeholder{color:var(--map-muted)}
-.place-results{max-height:160px;overflow:auto;margin-top:5px}
-.place-result{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--map-border);background:transparent;color:var(--map-text);padding:8px 3px;font:11px/1.35 system-ui}
-.place-result strong,.place-result span{display:block}.place-result span{color:var(--map-muted);margin-top:3px}
-.place-status{color:var(--map-muted);font-size:10px;padding:7px 3px}
 .map-config-warning{position:absolute;z-index:1000;top:10px;left:10px;right:10px;padding:9px 12px;border-radius:10px;background:var(--map-warning);color:var(--map-warning-text);font:12px system-ui;text-align:center}
 </style></head>
 <body><div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const heat=${heatData}, venues=${venueData}, selectable=${selectable}, selected=${selectedLocation};
+const focusLocation=${focusLocation};
 const hasCartoApiKey=${hasCartoApiKey};
 const map=L.map('map',{zoomControl:false}).setView([-1.286389,36.817223],12);
 L.control.zoom({position:'topright'}).addTo(map);
@@ -236,93 +232,6 @@ function setSelection(latitude,longitude,notify){
   if(notify){sendToApp({type:'location-selected',latitude:latitude,longitude:longitude});}
 }
 if(selected){setSelection(selected.latitude,selected.longitude,false);}
-const placeCache={};
-let searchTimer=null,searchController=null,lastSearchAt=0;
-const searchControl=L.control({position:'topleft'});
-searchControl.onAdd=function(){
-  const box=L.DomUtil.create('div','place-search');
-  L.DomEvent.disableClickPropagation(box);
-  L.DomEvent.disableScrollPropagation(box);
-  const input=L.DomUtil.create('input','',box);
-  input.type='search';
-  input.placeholder='Search any venue, place, or address';
-  input.setAttribute('aria-label','Search any venue, place, or address');
-  const results=L.DomUtil.create('div','place-results',box);
-  function showStatus(text){
-    results.replaceChildren();
-    const status=L.DomUtil.create('div','place-status',results);
-    status.textContent=text;
-  }
-  function choosePlace(place){
-    const latitude=Number(place.lat),longitude=Number(place.lon);
-    if(!Number.isFinite(latitude)||!Number.isFinite(longitude)){return;}
-    setSelection(latitude,longitude,selectable);
-    map.setView([latitude,longitude],16);
-    selectedMarker.bindPopup(popupFor({
-      name:place.name||place.display_name.split(',')[0],
-      kind:'Place search result',
-      neighborhood:place.display_name,
-      latitude:latitude,
-      longitude:longitude
-    })).openPopup();
-    results.replaceChildren();
-    input.value=place.name||place.display_name.split(',')[0];
-  }
-  async function searchPlaces(query){
-    if(query.trim().length<3){showStatus('Enter at least 3 characters to search.');return;}
-    const key=query.trim().toLocaleLowerCase();
-    if(placeCache[key]){
-      renderPlaces(placeCache[key]);
-      return;
-    }
-    if(searchController){searchController.abort();}
-    const controller=new AbortController();
-    searchController=controller;
-    const wait=Math.max(0,1100-(Date.now()-lastSearchAt));
-    if(wait){await new Promise(function(resolve){setTimeout(resolve,wait);});}
-    if(controller.signal.aborted){return;}
-    lastSearchAt=Date.now();
-    showStatus('Searching map places…');
-    const url='https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=en&email=windaafricasupport%40gmail.com&q='+encodeURIComponent(query.trim());
-    try{
-      const response=await fetch(url,{headers:{'Accept':'application/json'},signal:controller.signal});
-      if(!response.ok){throw new Error('Place search is temporarily unavailable. Try again shortly.');}
-      const places=await response.json();
-      placeCache[key]=places;
-      renderPlaces(places);
-    }catch(error){
-      if(error.name!=='AbortError'){
-        showStatus(error.message||'Place search is temporarily unavailable.');
-      }
-    }
-  }
-  function renderPlaces(places){
-    results.replaceChildren();
-    if(!places.length){showStatus('No places found. Try a nearby street, venue, or town.');return;}
-    places.forEach(function(place){
-      const button=L.DomUtil.create('button','place-result',results);
-      button.type='button';
-      const title=L.DomUtil.create('strong','',button);
-      title.textContent=place.name||place.display_name.split(',')[0];
-      const detail=L.DomUtil.create('span','',button);
-      detail.textContent=place.display_name;
-      L.DomEvent.on(button,'click',function(){choosePlace(place);});
-    });
-  }
-  input.addEventListener('input',function(){
-    if(searchTimer){clearTimeout(searchTimer);}
-    if(searchController){searchController.abort();}
-    const query=input.value.trim();
-    if(query.length<3){results.replaceChildren();return;}
-    showStatus('Searching shortly…');
-    searchTimer=setTimeout(function(){searchPlaces(query);},1100);
-  });
-  input.addEventListener('keydown',function(event){
-    if(event.key==='Enter'){event.preventDefault();if(searchTimer){clearTimeout(searchTimer);}searchPlaces(input.value);}
-  });
-  return box;
-};
-searchControl.addTo(map);
 if(selectable){
   map.on('click',function(event){setSelection(event.latlng.lat,event.latlng.lng,true);});
   const picker=L.control({position:'topright'});
@@ -336,6 +245,10 @@ if(selectable){
 const points=heat.map(function(point){return [point[0],point[1]];})
   .concat(venues.map(function(venue){return [venue.latitude,venue.longitude];}));
 if(points.length>0){map.fitBounds(points,{padding:[28,28],maxZoom:14});}
+if(focusLocation){
+  map.setView([focusLocation.latitude,focusLocation.longitude],16);
+  L.marker([focusLocation.latitude,focusLocation.longitude]).addTo(map);
+}
 const legend=L.control({position:'bottomleft'});
 legend.onAdd=function(){
   const box=L.DomUtil.create('div','legend');

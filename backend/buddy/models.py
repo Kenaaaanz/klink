@@ -63,6 +63,8 @@ class Establishment(models.Model):
     website = models.URLField(blank=True)
     logo_url = models.URLField(blank=True)
     social_links = models.JSONField(default=dict, blank=True)
+    artist_bio = models.CharField(max_length=1000, blank=True)
+    genres = models.JSONField(default=list, blank=True)
     verification_status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="pending")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -126,6 +128,9 @@ class Venue(models.Model):
     description = models.CharField(max_length=500, blank=True)
     image_url = models.URLField(blank=True)
     media_urls = models.JSONField(default=list, blank=True)
+    opening_hours = models.CharField(max_length=500, blank=True)
+    reservation_url = models.URLField(blank=True)
+    amenities = models.JSONField(default=list, blank=True)
     vibe = models.CharField(max_length=80, blank=True)
     crowd_level = models.CharField(
         max_length=24,
@@ -382,8 +387,11 @@ class UserPhoto(models.Model):
 
 class NightOutPhoto(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="night_out_photos")
-    outing = models.ForeignKey(Outing, on_delete=models.CASCADE, related_name="photos")
+    outing = models.ForeignKey(
+        Outing, on_delete=models.SET_NULL, null=True, blank=True, related_name="photos"
+    )
     image_url = models.URLField()
+    use_for_discover = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

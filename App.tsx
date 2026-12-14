@@ -89,7 +89,7 @@ type Friend = {
   stories?: OutingPhoto[];
   trusted?: boolean;
 };
-type OutingPhoto = { id: number; image_url: string; created_at: string };
+type OutingPhoto = { id: number; image_url: string; created_at: string; use_for_discover?: boolean };
 type DiscoveryMatchInfo = { user_id: number; username: string };
 type UserPhoto = { id: number; image_url: string; created_at: string };
 type MemberProfileInfo = {
@@ -127,6 +127,9 @@ type Venue = {
   neighborhood: string;
   address?: string;
   description?: string;
+  opening_hours?: string;
+  reservation_url?: string;
+  amenities?: string[];
   latitude?: number | null;
   longitude?: number | null;
   image_url?: string;
@@ -180,6 +183,7 @@ type DiscoveryCard = {
   distance_km: number;
   profile_photo_url: string;
   stories: OutingPhoto[];
+  discover_photos: string[];
 };
 type HeatmapData = {
   heat: { latitude: number; longitude: number; activity_level: number }[];
@@ -213,6 +217,8 @@ type EstablishmentDashboard = {
   website: string;
   logo_url: string;
   social_links: Record<string, string>;
+  artist_bio: string;
+  genres: string[];
   fan_count: number;
   establishment_type: string;
   verification_status: 'pending' | 'verified' | 'rejected';
@@ -535,6 +541,8 @@ function AppContent() {
   const [groupMembers, setGroupMembers] = useState<number[]>([]);
   const [heatmap, setHeatmap] = useState<HeatmapData>({ heat: [], venues: [], map_events: [], privacy_threshold: 3 });
   const [mapFullscreenOpen, setMapFullscreenOpen] = useState(false);
+  const [mapFullscreenSource, setMapFullscreenSource] = useState<'Tonight' | 'Map'>('Map');
+  const [mapPlaceFocus, setMapPlaceFocus] = useState<MapLocation | null>(null);
   const [events, setEvents] = useState<EventInfo[]>([]);
   const [favoritesData, setFavoritesData] = useState<FavoritesData>({ items: [], upcoming_events: [] });
   const [calendarEvents, setCalendarEvents] = useState<EventInfo[]>([]);
@@ -552,6 +560,8 @@ function AppContent() {
   const [venueLatitude, setVenueLatitude] = useState('');
   const [venueLongitude, setVenueLongitude] = useState('');
   const [venueDescription, setVenueDescription] = useState('');
+  const [usePhotoOnDiscover, setUsePhotoOnDiscover] = useState(false);
+  const [discoveryPhotoIndex, setDiscoveryPhotoIndex] = useState(0);
   const [drinkInput, setDrinkInput] = useState('');
   const [tonightSearch, setTonightSearch] = useState('');
   const [mapSearch, setMapSearch] = useState('');
@@ -562,6 +572,11 @@ function AppContent() {
   const [profilePhotoUrl, setProfilePhotoUrl] = useState('');
   const [businessLogoUrl, setBusinessLogoUrl] = useState('');
   const [businessSocialLinks, setBusinessSocialLinks] = useState<Record<string, string>>({});
+  const [artistBio, setArtistBio] = useState('');
+  const [artistGenres, setArtistGenres] = useState('');
+  const [venueOpeningHours, setVenueOpeningHours] = useState('');
+  const [venueReservationUrl, setVenueReservationUrl] = useState('');
+  const [venueAmenities, setVenueAmenities] = useState('');
   const [venueImageUrl, setVenueImageUrl] = useState('');
   const [venueMediaUrls, setVenueMediaUrls] = useState<string[]>([]);
   const [venueLocation, setVenueLocation] = useState<MapLocation | null>(null);
@@ -612,6 +627,8 @@ function AppContent() {
     setBusinessWebsite(data.website);
     setBusinessLogoUrl(data.logo_url || '');
     setBusinessSocialLinks(data.social_links || {});
+    setArtistBio(data.artist_bio || '');
+    setArtistGenres((data.genres || []).join(', '));
   }, [token]);
 
   async function loadDiscovery() {
@@ -689,10 +706,25 @@ function AppContent() {
   }
 
   function openStories(owner: string, stories: OutingPhoto[]) {
-    if (!stories.length) return;
+    const activeStories = stories.filter((story) =>
+      new Date(story.created_at).getTime() >= Date.now() - 24 * 60 * 60 * 1000);
+    if (!activeStories.length) return;
     setStoryOwner(owner);
-    setStoryItems(stories);
+    setStoryItems(activeStories);
     setStoryIndex(0);
+  }
+
+  async function toggleStoryDiscover(photo: OutingPhoto, useForDiscover: boolean) {
+    await run(async () => {
+      const updated = await api<OutingPhoto>('/night-out-photos/', token, 'PATCH', {
+        photo_id: photo.id,
+        use_for_discover: useForDiscover,
+      });
+      setStoryItems((current) => current.map((item) => item.id === updated.id ? updated : item));
+      await refresh();
+      if (dashboard?.user.open_to_meet) await loadDiscovery();
+      setNotice(useForDiscover ? 'This story is now included in your Discover photos.' : 'This story was removed from your Discover photos.');
+    });
   }
 
   async function toggleEventCalendar(event: EventInfo) {
@@ -788,6 +820,18 @@ function AppContent() {
       } else {
         setNotice('One channel verified. Verify the other channel to sign in.');
       }
+    });
+  }
+
+  async function resendVerificationEmail() {
+    await run(async () => {
+      await api(
+        '/auth/resend-verification-email/',
+        undefined,
+        'POST',
+        { email },
+      );
+      setNotice('If that account can receive a new verification email, a code has been sent.');
     });
   }
 
@@ -914,9 +958,6 @@ function AppContent() {
     await run(async () => {
       const activeOuting = dashboard?.outings.find((outing) =>
         outing.is_member && outing.is_active && new Date(outing.ends_at).getTime() > Date.now());
-      if (kind === 'night_out' && !activeOuting) {
-        throw new Error('Start or join a Night Out before sharing a temporary photo.');
-      }
       const url = await uploadImage(kind, source);
       if (!url) return;
       if (kind === 'profile') {
@@ -928,10 +969,18 @@ function AppContent() {
         await api<OutingPhoto>('/night-out-photos/', token, 'POST', {
           image_url: url,
           outing_id: activeOuting.id,
+          use_for_discover: usePhotoOnDiscover,
         });
         await refresh();
         if (dashboard?.user.open_to_meet) await loadDiscovery();
-        setNotice('Your Night Out photo is live until this Night Out ends.');
+        setNotice('Your story photo is live for 24 hours.');
+      } else if (kind === 'night_out') {
+        await api<OutingPhoto>('/night-out-photos/', token, 'POST', {
+          image_url: url,
+          use_for_discover: usePhotoOnDiscover,
+        });
+        await refresh();
+        setNotice('Your story photo is live for 24 hours and visible to your crew.');
       } else if (kind === 'establishment') {
         await api('/establishment/profile/', token, 'PATCH', { logo_url: url });
         setBusinessLogoUrl(url);
@@ -972,6 +1021,7 @@ function AppContent() {
 
   async function swipe(card: DiscoveryCard, direction: 'like' | 'pass') {
     await run(async () => {
+      setDiscoveryPhotoIndex(0);
       const result = await api<{ matched: boolean; username: string | null }>(
         '/discovery/cards/',
         token,
@@ -1152,6 +1202,10 @@ function AppContent() {
   }
 
   async function createOuting() {
+    if (activeOuting) {
+      setNotice(`Your Night Out is already active${activeOuting.title ? `: ${activeOuting.title}` : ''}.`);
+      return;
+    }
     await run(async () => {
       const venue = dashboard?.venues[0];
       await api('/outings/', token, 'POST', {
@@ -1317,6 +1371,9 @@ function AppContent() {
         neighborhood: venueNeighborhood,
         address: venueAddress,
         description: venueDescription,
+        opening_hours: venueOpeningHours,
+        reservation_url: venueReservationUrl,
+        amenities: venueAmenities.split(',').map((amenity) => amenity.trim()).filter(Boolean),
         image_url: venueImageUrl,
         media_urls: venueMediaUrls,
         latitude,
@@ -1327,6 +1384,9 @@ function AppContent() {
       setVenueName('');
       setVenueAddress('');
       setVenueDescription('');
+      setVenueOpeningHours('');
+      setVenueReservationUrl('');
+      setVenueAmenities('');
       setVenueImageUrl('');
       setVenueMediaUrls([]);
       setVenueLocation(null);
@@ -1350,6 +1410,10 @@ function AppContent() {
         website: businessWebsite,
         logo_url: businessLogoUrl,
         social_links: businessSocialLinks,
+        ...(establishmentDashboard?.establishment_type === 'artist' ? {
+          artist_bio: artistBio,
+          genres: artistGenres.split(',').map((genre) => genre.trim()).filter(Boolean),
+        } : {}),
       });
       await refreshEstablishment();
       setNotice('Your profile has been updated.');
@@ -1602,6 +1666,13 @@ function AppContent() {
                       <Text style={styles.inputLabel}>Six-digit code</Text>
                       <TextInput keyboardType="number-pad" value={code} onChangeText={setCode} style={styles.input} placeholder="000000" placeholderTextColor={colors.muted} />
                       <PrimaryButton title="Verify" onPress={verify} disabled={busy} />
+                      <Pressable
+                        onPress={resendVerificationEmail}
+                        disabled={busy || !email.trim()}
+                        style={styles.resendEmailButton}
+                      >
+                        <Text style={styles.textLink}>Resend verification email</Text>
+                      </Pressable>
                     </>
                   )}
                 </>
@@ -1627,6 +1698,9 @@ function AppContent() {
   }
 
   if (isEstablishment && establishmentDashboard) {
+    const isArtistAccount = establishmentDashboard.establishment_type === 'artist';
+    const isPerformanceOrganizer = ['event', 'concert'].includes(establishmentDashboard.establishment_type);
+    const hasPerformanceTools = isArtistAccount || isPerformanceOrganizer;
     return (
       <SafeAreaView style={styles.safeArea}>
         <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
@@ -1642,7 +1716,7 @@ function AppContent() {
             <View style={styles.headerBrandRow}>
               <View>
                 <Text style={styles.eyebrow}>
-                  {['artist', 'event', 'concert'].includes(establishmentDashboard.establishment_type)
+                  {hasPerformanceTools
                     ? 'ARTIST / ORGANIZER DASHBOARD'
                     : 'VENUE DASHBOARD'}
                 </Text>
@@ -1667,10 +1741,22 @@ function AppContent() {
             </Text>
           </View>
           <View style={styles.metricRow}>
-            <MetricCard title="Live check-ins" value={establishmentDashboard.active_checkins} />
-            <MetricCard title="Active offers" value={establishmentDashboard.active_vouchers} />
-            <MetricCard title="Listings" value={establishmentDashboard.venues.length} />
-            <MetricCard title="Fans" value={establishmentDashboard.fan_count} />
+            {hasPerformanceTools ? (
+              <>
+                <MetricCard title="Fans" value={establishmentDashboard.fan_count} />
+                <MetricCard title={isArtistAccount ? 'Performances' : 'Events'} value={establishmentDashboard.events.length} />
+                <MetricCard title={isArtistAccount ? 'Active sets' : 'Active events'} value={establishmentDashboard.events.filter((event) =>
+                  new Date(event.starts_at).getTime() <= Date.now()
+                  && new Date(event.ends_at).getTime() > Date.now()).length} />
+              </>
+            ) : (
+              <>
+                <MetricCard title="Live check-ins" value={establishmentDashboard.active_checkins} />
+                <MetricCard title="Active offers" value={establishmentDashboard.active_vouchers} />
+                <MetricCard title="Venues" value={establishmentDashboard.venues.length} />
+                <MetricCard title="Fans" value={establishmentDashboard.fan_count} />
+              </>
+            )}
           </View>
 
           <View style={styles.sectionNav}>
@@ -1681,7 +1767,10 @@ function AppContent() {
                 style={[styles.navItem, establishmentPage === page && styles.navItemActive]}
               >
                 <Text style={[styles.navText, establishmentPage === page && styles.navTextActive]}>
-                  {page === 'overview' ? 'Overview' : page === 'profile' ? 'Profile' : page === 'listings' ? 'Listings' : 'Events'}
+                  {page === 'overview' ? 'Overview'
+                    : page === 'profile' ? (isArtistAccount ? 'Artist profile' : hasPerformanceTools ? 'Organizer profile' : 'Venue profile')
+                      : page === 'listings' ? (isArtistAccount ? 'Stages' : 'Venue listings')
+                        : isArtistAccount ? 'Performances' : 'Events'}
                 </Text>
               </Pressable>
             ))}
@@ -1689,7 +1778,10 @@ function AppContent() {
 
           {establishmentPage === 'overview' && (
           <>
-            <SectionTitle title="Active events" subtitle="Events currently in progress" />
+            <SectionTitle
+              title={isArtistAccount ? 'Live performances' : 'Active events'}
+              subtitle={isArtistAccount ? 'Performances currently in progress' : 'Events currently in progress'}
+            />
             {establishmentDashboard.events
               .filter((event) => new Date(event.starts_at).getTime() <= Date.now() && new Date(event.ends_at).getTime() > Date.now())
               .map((event) => (
@@ -1708,7 +1800,12 @@ function AppContent() {
             {!establishmentDashboard.events.some((event) => new Date(event.starts_at).getTime() <= Date.now() && new Date(event.ends_at).getTime() > Date.now()) && (
               <Text style={styles.helper}>No events are active right now.</Text>
             )}
-            <SectionTitle title="Upcoming events" subtitle="Manage schedules, event details, and posters" />
+            <SectionTitle
+              title={isArtistAccount ? 'Upcoming performances' : 'Upcoming events'}
+              subtitle={isArtistAccount
+                ? 'Manage show dates, venue details, posters, and ticket links'
+                : 'Manage schedules, event details, and posters'}
+            />
             {establishmentDashboard.events
               .filter((event) => new Date(event.starts_at).getTime() > Date.now())
               .slice(0, 3)
@@ -1734,13 +1831,39 @@ function AppContent() {
           {establishmentPage === 'profile' && (
           <View style={styles.settingsCard}>
             <SectionTitle
-              title={['artist', 'event', 'concert'].includes(establishmentDashboard.establishment_type) ? 'Artist / organizer profile' : 'Venue profile'}
-              subtitle="Manage your public business details and profile image."
+              title={isArtistAccount ? 'Artist profile' : hasPerformanceTools ? 'Organizer profile' : 'Venue profile'}
+              subtitle={isArtistAccount
+                ? 'Share your artist story, music styles, booking contact, and social links.'
+                : hasPerformanceTools
+                  ? 'Manage your public organizer details, contact information, and social links.'
+                  : 'Manage your public venue identity and customer contact details.'}
             />
             {businessLogoUrl ? <Image source={{ uri: businessLogoUrl }} style={styles.profilePhoto} /> : null}
             <PrimaryButton title="Upload profile image" onPress={() => chooseImage('establishment')} disabled={busy} />
             <Text style={styles.inputLabel}>Business name</Text>
             <TextInput value={businessName} onChangeText={setBusinessName} style={styles.input} />
+            {isArtistAccount && (
+              <>
+                <Text style={styles.inputLabel}>Artist bio</Text>
+                <TextInput
+                  value={artistBio}
+                  onChangeText={setArtistBio}
+                  maxLength={1000}
+                  multiline
+                  style={[styles.input, styles.businessInput]}
+                  placeholder="Tell fans about your sound and live act"
+                  placeholderTextColor={colors.muted}
+                />
+                <Text style={styles.inputLabel}>Genres and performance styles</Text>
+                <TextInput
+                  value={artistGenres}
+                  onChangeText={setArtistGenres}
+                  style={styles.input}
+                  placeholder="Afrobeats, Amapiano, live band"
+                  placeholderTextColor={colors.muted}
+                />
+              </>
+            )}
             <Text style={styles.inputLabel}>Business email</Text>
             <TextInput value={establishmentDashboard.contact_email} style={styles.input} editable={false} />
             <Text style={styles.inputLabel}>Contact phone</Text>
@@ -1767,7 +1890,12 @@ function AppContent() {
 
           {establishmentPage === 'listings' && establishmentDashboard.verification_status === 'verified' && (
             <View style={styles.settingsCard}>
-              <SectionTitle title="Add a venue or event" subtitle="Bars, clubs, sports venues, concerts and performances" />
+              <SectionTitle
+                title={isArtistAccount ? 'Add a performance venue' : 'Add a venue'}
+                subtitle={isArtistAccount
+                  ? 'Create a stage listing for your upcoming performances.'
+                  : 'Add venue details, guest amenities, operating hours, and booking information.'}
+              />
               <TextInput value={venueName} onChangeText={setVenueName} style={styles.input} placeholder="Listing name" placeholderTextColor={colors.muted} />
               <Text style={styles.inputLabel}>Listing type</Text>
               <View style={styles.chipWrap}>
@@ -1778,6 +1906,36 @@ function AppContent() {
               <TextInput value={venueNeighborhood} onChangeText={setVenueNeighborhood} style={styles.input} placeholder="Neighborhood / city" placeholderTextColor={colors.muted} />
               <TextInput value={venueAddress} onChangeText={setVenueAddress} style={[styles.input, styles.businessInput]} placeholder="Street address" placeholderTextColor={colors.muted} />
               <TextInput value={venueDescription} onChangeText={setVenueDescription} style={[styles.input, styles.businessInput]} placeholder="Event details or venue description" placeholderTextColor={colors.muted} />
+              {!hasPerformanceTools && (
+                <>
+                  <Text style={styles.inputLabel}>Opening hours</Text>
+                  <TextInput
+                    value={venueOpeningHours}
+                    onChangeText={setVenueOpeningHours}
+                    style={styles.input}
+                    placeholder="Mon–Thu 4pm–midnight, Fri–Sun 2pm–late"
+                    placeholderTextColor={colors.muted}
+                  />
+                  <Text style={styles.inputLabel}>Reservations URL</Text>
+                  <TextInput
+                    value={venueReservationUrl}
+                    onChangeText={setVenueReservationUrl}
+                    autoCapitalize="none"
+                    keyboardType="url"
+                    style={styles.input}
+                    placeholder="https://example.com/book"
+                    placeholderTextColor={colors.muted}
+                  />
+                  <Text style={styles.inputLabel}>Amenities</Text>
+                  <TextInput
+                    value={venueAmenities}
+                    onChangeText={setVenueAmenities}
+                    style={styles.input}
+                    placeholder="Outdoor seating, parking, live music"
+                    placeholderTextColor={colors.muted}
+                  />
+                </>
+              )}
               <PrimaryButton title="Upload event or venue photo" onPress={() => chooseImage('venue')} disabled={busy} />
               {venueImageUrl ? <Image source={{ uri: venueImageUrl }} style={styles.profilePhoto} /> : null}
               <PrimaryButton title="Add gallery photo or video" onPress={() => chooseImage('gallery')} disabled={busy} />
@@ -1881,7 +2039,12 @@ function AppContent() {
 
           {establishmentPage === 'listings' && (
           <>
-            <SectionTitle title="Your listings" subtitle="Manage status and featured placement" />
+            <SectionTitle
+              title={isArtistAccount ? 'Your performance stages' : 'Your venue listings'}
+              subtitle={isArtistAccount
+                ? 'Manage the stages and locations attached to your performances.'
+                : 'Manage amenities, reservations, check-ins, offers, and map placement.'}
+            />
             {establishmentDashboard.venues.map((venue) => (
             <View key={venue.id} style={styles.venueCard}>
               {venue.image_url ? <Image source={{ uri: venue.image_url }} style={styles.venueImage} /> : null}
@@ -1893,6 +2056,49 @@ function AppContent() {
                       : <Image key={url} source={{ uri: url }} style={styles.galleryImage} />
                   ))}
                 </View>
+              )}
+              {establishmentDashboard.establishment_type !== 'artist' && (
+                <>
+                  <Text style={styles.inputLabel}>Opening hours</Text>
+                  <TextInput
+                    defaultValue={venue.opening_hours || ''}
+                    onEndEditing={(event) => {
+                      if (event.nativeEvent.text !== (venue.opening_hours || '')) {
+                        updateBusinessVenue(venue.id, { opening_hours: event.nativeEvent.text });
+                      }
+                    }}
+                    style={styles.input}
+                    placeholder="Add opening hours"
+                    placeholderTextColor={colors.muted}
+                  />
+                  <Text style={styles.inputLabel}>Reservations URL</Text>
+                  <TextInput
+                    defaultValue={venue.reservation_url || ''}
+                    autoCapitalize="none"
+                    keyboardType="url"
+                    onEndEditing={(event) => {
+                      if (event.nativeEvent.text !== (venue.reservation_url || '')) {
+                        updateBusinessVenue(venue.id, { reservation_url: event.nativeEvent.text });
+                      }
+                    }}
+                    style={styles.input}
+                    placeholder="https://example.com/book"
+                    placeholderTextColor={colors.muted}
+                  />
+                  <Text style={styles.inputLabel}>Amenities</Text>
+                  <TextInput
+                    defaultValue={(venue.amenities || []).join(', ')}
+                    onEndEditing={(event) => {
+                      const amenities = event.nativeEvent.text.split(',').map((item) => item.trim()).filter(Boolean);
+                      if (JSON.stringify(amenities) !== JSON.stringify(venue.amenities || [])) {
+                        updateBusinessVenue(venue.id, { amenities });
+                      }
+                    }}
+                    style={styles.input}
+                    placeholder="Outdoor seating, parking, live music"
+                    placeholderTextColor={colors.muted}
+                  />
+                </>
               )}
               <View style={styles.venueHeader}>
                 <View style={styles.venueMain}>
@@ -1935,9 +2141,17 @@ function AppContent() {
           )}
           {establishmentPage === 'events' && (
           <>
-            <SectionTitle title="Your events calendar" subtitle="Upcoming submissions and events appear on their scheduled dates" />
+            <SectionTitle
+              title={isArtistAccount ? 'Performance calendar' : 'Events calendar'}
+              subtitle={isArtistAccount
+                ? 'Keep track of your live sets and upcoming performance dates.'
+                : 'Your approved events appear on their scheduled dates.'}
+            />
             <EventMonthCalendar events={establishmentDashboard.events} />
-            <SectionTitle title="Your events" subtitle="Superadmin approval is required before public discovery" />
+            <SectionTitle
+              title={isArtistAccount ? 'Your performances' : 'Your events'}
+              subtitle="Superadmin approval is required before public discovery"
+            />
             {establishmentDashboard.events.map((event) => (
             <View key={event.id} style={styles.eventCard}>
               {event.poster_url ? <Image source={{ uri: event.poster_url }} style={styles.eventPoster} /> : null}
@@ -2019,6 +2233,16 @@ function AppContent() {
   const unreadChatCount = conversations.reduce((total, conversation) => total + conversation.unread_count, 0);
   const activeOuting = dashboard.outings.find((outing) =>
     outing.is_member && outing.is_active && new Date(outing.ends_at).getTime() > Date.now());
+  const isLocationSharing = dashboard.user.share_location && dashboard.locations.some((pin) =>
+    pin.username === dashboard.user.username && new Date(pin.expires_at).getTime() > Date.now());
+  const fullscreenMapVenues = (mapFullscreenSource === 'Tonight'
+    ? [...heatmap.venues, ...heatmap.map_events].filter((venue) => matchesVenueSearch(venue, tonightSearch))
+    : mapVenues).map((venue) => ({
+      ...venue,
+      is_favorited: venue.listing_type === 'event'
+        ? isFavorite('event', venue.event_id || 0)
+        : isFavorite('venue', venue.id),
+    }));
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -2108,8 +2332,21 @@ function AppContent() {
               accessibilityLabel="Search tonight's venues and events"
             />
             <View style={styles.searchMap}>
+              <MapPlaceSearch onSelect={setMapPlaceFocus} />
+              <Pressable
+                style={styles.mapExpandButton}
+                onPress={() => {
+                  setMapFullscreenSource('Tonight');
+                  setMapFullscreenOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Expand home map to full screen"
+              >
+                <Text style={styles.mapExpandButtonText}>Expand map ⛶</Text>
+              </Pressable>
               <LeafletMap
                 heat={heatmap.heat}
+                focusLocation={mapPlaceFocus}
                 theme={mode}
                 venues={[...heatmap.venues, ...heatmap.map_events]
                   .filter((venue) => matchesVenueSearch(venue, tonightSearch))
@@ -2161,13 +2398,24 @@ function AppContent() {
                 </View>
               </View>
               <View style={styles.buttonRow}>
-                <PrimaryButton title="Share my location" onPress={() => shareLocation()} disabled={busy || !dashboard.user.share_location} />
+                <PrimaryButton
+                  title={isLocationSharing ? 'Sharing location' : 'Share my location'}
+                  onPress={() => shareLocation()}
+                  disabled={busy || !dashboard.user.share_location}
+                  active={isLocationSharing}
+                />
                 <Pressable style={styles.outlineButton} onPress={stopSharing} disabled={busy}>
                   <Text style={styles.outlineButtonText}>Hide pin</Text>
                 </Pressable>
               </View>
-              <Pressable style={styles.outingButton} onPress={createOuting} disabled={busy}>
-                <Text style={styles.outingButtonText}>＋  Start a Night Out</Text>
+              <Pressable
+                style={[styles.outingButton, activeOuting && styles.outingButtonActive]}
+                onPress={createOuting}
+                disabled={busy}
+              >
+                <Text style={[styles.outingButtonText, activeOuting && styles.outingButtonTextActive]}>
+                  {activeOuting ? `●  Night Out active · ${activeOuting.title}` : '＋  Start a Night Out'}
+                </Text>
               </Pressable>
             </View>
 
@@ -2343,22 +2591,34 @@ function AppContent() {
                 <Pressable
                   style={styles.smallButton}
                   onPress={() => chooseImage('night_out', 'camera')}
-                  disabled={busy || !activeOuting}
+                  disabled={busy}
                 >
                   <Text style={styles.smallButtonText}>Take photo</Text>
                 </Pressable>
                 <Pressable
                   style={styles.smallButton}
                   onPress={() => chooseImage('night_out', 'library')}
-                  disabled={busy || !activeOuting}
+                  disabled={busy}
                 >
                   <Text style={styles.smallButtonText}>Upload photo</Text>
                 </Pressable>
               </View>
+              <View style={styles.settingRow}>
+                <View style={styles.settingCopy}>
+                  <Text style={styles.settingTitle}>Also use for Discover</Text>
+                  <Text style={styles.settingHint}>Let nearby drinking buddies see this photo on your swipe profile.</Text>
+                </View>
+                <Switch
+                  value={usePhotoOnDiscover}
+                  onValueChange={setUsePhotoOnDiscover}
+                  trackColor={{ false: colors.border, true: colors.lilac }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
               <Text style={styles.helper}>
                 {activeOuting
-                  ? `Sharing to ${activeOuting.title}. Photos disappear when this Night Out ends.`
-                  : 'Start or join a Night Out to post a temporary photo.'}
+                  ? `Your photo will also appear in ${activeOuting.title}. All story photos disappear after 24 hours.`
+                  : 'Post a story photo now; your crew can see it during Night Out. It disappears after 24 hours.'}
               </Text>
             </View>
 
@@ -2390,6 +2650,31 @@ function AppContent() {
                   size={76}
                   onPress={() => openStories(cards[0].username, cards[0].stories)}
                 />
+                {cards[0].discover_photos.length > 0 && (
+                  <>
+                    <ScrollView
+                      horizontal
+                      pagingEnabled
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.discoverPhotoPager}
+                      onMomentumScrollEnd={(event) => {
+                        setDiscoveryPhotoIndex(Math.round(event.nativeEvent.contentOffset.x / 240));
+                      }}
+                    >
+                      {cards[0].discover_photos.map((url, index) => (
+                        <Image
+                          key={`${url}-${index}`}
+                          source={{ uri: url }}
+                          style={styles.discoveryPhoto}
+                          accessibilityLabel={`${cards[0].username}'s Discover photo ${index + 1}`}
+                        />
+                      ))}
+                    </ScrollView>
+                    <Text style={styles.discoveryPhotoCount}>
+                      Discover photo {Math.min(discoveryPhotoIndex + 1, cards[0].discover_photos.length)} of {cards[0].discover_photos.length}
+                    </Text>
+                  </>
+                )}
                 <Text style={styles.discoveryName}>{cards[0].username}{cards[0].age ? `, ${cards[0].age}` : ''}</Text>
                 <Text style={styles.discoveryDistance}>About {cards[0].distance_km} km away</Text>
                 {!!cards[0].venue_name && <Text style={styles.discoveryVenue}>Checked in at {cards[0].venue_name}</Text>}
@@ -2578,6 +2863,7 @@ function AppContent() {
               placeholderTextColor={colors.muted}
               accessibilityLabel="Search map listings"
             />
+            <MapPlaceSearch onSelect={setMapPlaceFocus} />
             <SectionTitle title="Venue & event map" subtitle="Tap a logo pin for tonight's vibe, event details, and ticket links" />
             <View style={styles.heatLegend}>
               {[
@@ -2595,7 +2881,10 @@ function AppContent() {
             <Text style={styles.helper}>Areas appear only after at least 3 active location pins share a map cell.</Text>
             <Pressable
               style={styles.mapExpandButton}
-              onPress={() => setMapFullscreenOpen(true)}
+              onPress={() => {
+                setMapFullscreenSource('Map');
+                setMapFullscreenOpen(true);
+              }}
               accessibilityRole="button"
               accessibilityLabel="Expand map to full screen"
             >
@@ -2603,6 +2892,7 @@ function AppContent() {
             </Pressable>
             <LeafletMap
               heat={heatmap.heat}
+              focusLocation={mapPlaceFocus}
               theme={mode}
               venues={mapVenues.map((venue) => ({
                 ...venue,
@@ -3110,16 +3400,13 @@ function AppContent() {
               <Text style={styles.mapExpandButtonText}>Close ×</Text>
             </Pressable>
           </View>
+          <MapPlaceSearch onSelect={setMapPlaceFocus} />
           <LeafletMap
             fullScreen
             heat={heatmap.heat}
+            focusLocation={mapPlaceFocus}
             theme={mode}
-            venues={mapVenues.map((venue) => ({
-              ...venue,
-              is_favorited: venue.listing_type === 'event'
-                ? isFavorite('event', venue.event_id || 0)
-                : isFavorite('venue', venue.id),
-            }))}
+            venues={fullscreenMapVenues}
             onTicketClick={(eventId) => openEventTickets(eventId)}
             onFavoriteToggle={(kind, id) => toggleFavorite(kind, id, isFavorite(kind, id))}
             onSocialLink={openSocialLink}
@@ -3130,6 +3417,8 @@ function AppContent() {
         owner={storyOwner}
         stories={storyItems}
         index={storyIndex}
+        canToggleDiscover={storyOwner === dashboard.user.username}
+        onToggleDiscover={(story, enabled) => toggleStoryDiscover(story, enabled)}
         onNext={() => {
           if (storyIndex + 1 >= storyItems.length) {
             setStoryItems([]);
@@ -3198,12 +3487,16 @@ function StoryViewer({
   owner,
   stories,
   index,
+  canToggleDiscover,
+  onToggleDiscover,
   onNext,
   onClose,
 }: {
   owner: string;
   stories: OutingPhoto[];
   index: number;
+  canToggleDiscover: boolean;
+  onToggleDiscover: (story: OutingPhoto, enabled: boolean) => void;
   onNext: () => void;
   onClose: () => void;
 }) {
@@ -3213,6 +3506,7 @@ function StoryViewer({
     <Modal visible={!!story} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.storyModal}>
         {story ? <Image source={{ uri: story.image_url }} style={styles.storyImage} resizeMode="contain" /> : null}
+        <Pressable style={styles.storyNext} onPress={onNext} accessibilityRole="button" accessibilityLabel="Next story" />
         <View style={styles.storyModalHeader}>
           <View style={styles.storyProgressRow}>
             {stories.map((item, itemIndex) => (
@@ -3224,11 +3518,24 @@ function StoryViewer({
           </View>
           <Text style={styles.storyOwner}>{owner}</Text>
           {story ? <Text style={styles.storyTimestamp}>{new Date(story.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text> : null}
+          {story && canToggleDiscover && (
+            <View style={styles.storyDiscoverToggle}>
+              <View style={styles.settingCopy}>
+                <Text style={styles.storyOwner}>Use on Discover</Text>
+                <Text style={styles.storyTimestamp}>Show this photo on your swipe profile</Text>
+              </View>
+              <Switch
+                value={story.use_for_discover === true}
+                onValueChange={(enabled) => onToggleDiscover(story, enabled)}
+                trackColor={{ false: '#777777', true: '#A98CFF' }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
+          )}
           <Pressable onPress={onClose} style={styles.storyClose} accessibilityRole="button" accessibilityLabel="Close stories">
             <Text style={styles.storyCloseText}>×</Text>
           </Pressable>
         </View>
-        <Pressable style={styles.storyNext} onPress={onNext} accessibilityRole="button" accessibilityLabel="Next story" />
       </View>
     </Modal>
   );
@@ -3436,11 +3743,120 @@ function Pill({ title, active, onPress }: { title: string; active: boolean; onPr
   );
 }
 
-function PrimaryButton({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) {
+type PlaceSearchResult = { lat: string; lon: string; name?: string; display_name: string };
+
+function MapPlaceSearch({ onSelect }: { onSelect: (location: MapLocation) => void }) {
+  const { colors, styles } = useTheme();
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<PlaceSearchResult[]>([]);
+  const [status, setStatus] = useState('');
+  const [selected, setSelected] = useState(false);
+  const lastSearchAt = useRef(0);
+  const cache = useRef(new Map<string, PlaceSearchResult[]>());
+
+  useEffect(() => {
+    const term = query.trim();
+    if (selected || term.length < 3) {
+      setResults([]);
+      setStatus('');
+      return;
+    }
+    const controller = new AbortController();
+    setStatus('Searching map places…');
+    const delay = Math.max(1100, 1100 - (Date.now() - lastSearchAt.current));
+    const timer = setTimeout(() => {
+      const cached = cache.current.get(term.toLocaleLowerCase());
+      if (cached) {
+        setResults(cached);
+        setStatus(cached.length ? '' : 'No places found. Try a nearby street, venue, or town.');
+        return;
+      }
+      lastSearchAt.current = Date.now();
+      fetch(
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=en&email=windaafricasupport%40gmail.com&q=${encodeURIComponent(term)}`,
+        { headers: { Accept: 'application/json' }, signal: controller.signal },
+      )
+        .then(async (response) => {
+          if (!response.ok) throw new Error('Place search is temporarily unavailable. Try again shortly.');
+          return await response.json() as PlaceSearchResult[];
+        })
+        .then((places) => {
+          cache.current.set(term.toLocaleLowerCase(), places);
+          setResults(places);
+          setStatus(places.length ? '' : 'No places found. Try a nearby street, venue, or town.');
+        })
+        .catch((error: unknown) => {
+          if (error instanceof Error && error.name === 'AbortError') return;
+          setResults([]);
+          setStatus(error instanceof Error ? error.message : 'Place search is temporarily unavailable.');
+        });
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, selected]);
+
+  return (
+    <View style={styles.mapPlaceSearch}>
+      <TextInput
+        value={query}
+        onChangeText={(value) => {
+          setQuery(value);
+          setSelected(false);
+        }}
+        style={styles.input}
+        placeholder="Search any venue, place, or address"
+        placeholderTextColor={colors.muted}
+        accessibilityLabel="Search any venue, place, or address"
+      />
+      {status ? <Text style={styles.mapPlaceStatus}>{status}</Text> : null}
+      {results.map((place) => (
+        <Pressable
+          key={`${place.lat},${place.lon},${place.display_name}`}
+          style={styles.mapPlaceResult}
+          onPress={() => {
+            const latitude = Number(place.lat);
+            const longitude = Number(place.lon);
+            if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+              setStatus('This place has invalid map coordinates.');
+              return;
+            }
+            onSelect({ latitude, longitude });
+            setQuery(place.name || place.display_name.split(',')[0]);
+            setSelected(true);
+            setResults([]);
+            setStatus('');
+          }}
+          accessibilityRole="button"
+        >
+          <Text style={styles.mapPlaceName}>{place.name || place.display_name.split(',')[0]}</Text>
+          <Text style={styles.mapPlaceDetail}>{place.display_name}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function PrimaryButton({
+  title,
+  onPress,
+  disabled,
+  active = false,
+}: {
+  title: string;
+  onPress: () => void;
+  disabled?: boolean;
+  active?: boolean;
+}) {
   const { styles } = useTheme();
   return (
-    <Pressable onPress={onPress} style={[styles.primaryButton, disabled && styles.buttonDisabled]} disabled={disabled}>
-      <Text style={styles.primaryButtonText}>{title}</Text>
+    <Pressable
+      onPress={onPress}
+      style={[styles.primaryButton, active && styles.primaryButtonActive, disabled && styles.buttonDisabled]}
+      disabled={disabled}
+    >
+      <Text style={[styles.primaryButtonText, active && styles.primaryButtonTextActive]}>{title}</Text>
     </Pressable>
   );
 }
@@ -3523,6 +3939,8 @@ function createStyles(colors: ThemeColors) {
   input: { backgroundColor: colors.input, color: colors.text, borderRadius: 12, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 13, paddingVertical: 12, fontSize: 14 },
   primaryButton: { backgroundColor: colors.lilac, alignItems: 'center', justifyContent: 'center', borderRadius: 13, paddingVertical: 13, paddingHorizontal: 16, minHeight: 46, marginTop: 14 },
   primaryButtonText: { color: colors.onAccent, fontWeight: '900', fontSize: 13 },
+  primaryButtonActive: { backgroundColor: colors.green },
+  primaryButtonTextActive: { color: colors.background },
   buttonDisabled: { opacity: 0.55 },
   helper: { color: colors.muted, fontSize: 11, lineHeight: 17, marginTop: 12 },
   disclaimer: { color: colors.muted, fontSize: 10, lineHeight: 16, textAlign: 'center', paddingHorizontal: 12, marginTop: 22 },
@@ -3552,6 +3970,11 @@ function createStyles(colors: ThemeColors) {
   galleryImage: { width: 76, height: 76, borderRadius: 12 },
   galleryVideo: { width: 76, height: 76, borderRadius: 12, backgroundColor: colors.surfaceLight, alignItems: 'center', justifyContent: 'center' },
   searchMap: { marginTop: 12, marginBottom: 4 },
+  mapPlaceSearch: { marginTop: 8, marginBottom: 6, backgroundColor: colors.surface, borderRadius: 13, borderWidth: 1, borderColor: colors.border, padding: 8 },
+  mapPlaceStatus: { color: colors.muted, fontSize: 10, paddingHorizontal: 5, paddingTop: 6 },
+  mapPlaceResult: { borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: 5, paddingVertical: 9 },
+  mapPlaceName: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  mapPlaceDetail: { color: colors.muted, fontSize: 10, marginTop: 3 },
   sectionNav: { flexGrow: 0, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 4, marginBottom: 18 },
   sectionNavContent: { flexDirection: 'row', gap: 3 },
   navItem: { flexShrink: 0, minWidth: 54, alignItems: 'center', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 8 },
@@ -3596,6 +4019,8 @@ function createStyles(colors: ThemeColors) {
   outlineButtonText: { color: colors.text, fontSize: 11, fontWeight: '800' },
   outingButton: { alignItems: 'center', paddingVertical: 13, marginTop: 7, borderRadius: 13, borderWidth: 1, borderColor: colors.accentBorder },
   outingButtonText: { color: colors.accentText, fontSize: 12, fontWeight: '800' },
+  outingButtonActive: { backgroundColor: colors.liveSurface, borderColor: colors.green },
+  outingButtonTextActive: { color: colors.green },
   sectionTitleBlock: { marginTop: 24, marginBottom: 12 },
   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '900', letterSpacing: -0.3 },
   sectionSubtitle: { color: colors.muted, fontSize: 11, marginTop: 4 },
@@ -3644,6 +4069,8 @@ function createStyles(colors: ThemeColors) {
   storyProgressTrackActive: { backgroundColor: '#FFFFFF' },
   storyOwner: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
   storyTimestamp: { color: '#FFFFFFB0', fontSize: 10, marginTop: 3 },
+  storyDiscoverToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, marginRight: 38, borderRadius: 12, backgroundColor: '#17151BCC', paddingHorizontal: 10, paddingVertical: 8 },
+  resendEmailButton: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 10, marginTop: 4 },
   storyClose: { position: 'absolute', right: 0, top: 14, width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   storyCloseText: { color: '#FFFFFF', fontSize: 30, lineHeight: 34 },
   storyNext: { position: 'absolute', top: 100, bottom: 0, right: 0, width: '30%' },
@@ -3747,9 +4174,12 @@ function createStyles(colors: ThemeColors) {
   businessInput: { marginTop: 10 },
   coordinateInput: { flex: 1, minWidth: 100 },
   discoveryCard: { alignItems: 'center', backgroundColor: colors.heroSurface, borderRadius: 22, borderWidth: 1, borderColor: colors.heroBorder, padding: 20 },
+  discoverPhotoPager: { width: 240, height: 245, marginTop: 16 },
+  discoveryPhotoCount: { color: colors.muted, fontSize: 10, marginTop: 6 },
   discoveryAvatar: { width: 76, height: 76, borderRadius: 27, backgroundColor: colors.discoveryAvatar, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   discoveryAvatarText: { color: colors.onAccent, fontWeight: '900', fontSize: 30 },
   discoveryName: { color: colors.text, fontSize: 21, fontWeight: '900' },
+  discoveryPhoto: { width: 230, height: 245, borderRadius: 18, marginHorizontal: 5, backgroundColor: colors.surfaceLight },
   discoveryDistance: { color: colors.lilac, fontSize: 11, marginTop: 5 },
   discoveryVenue: { color: colors.green, fontSize: 11, marginTop: 10 },
   discoveryBio: { color: colors.text, fontSize: 13, lineHeight: 20, textAlign: 'center', marginTop: 14 },
